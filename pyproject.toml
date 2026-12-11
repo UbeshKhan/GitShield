@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gitshield"
+version = "0.1.0"
+description = "AI-powered GitHub code analysis platform."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+authors = [{ name = "GitShield Team" }]
+keywords = ["github", "code-analysis", "security", "quality", "ai"]
+
+# NOTE: This is a source layout using the backend/ directory as the app root.
+# GitShield is not published to PyPI; dependencies are managed via
+# requirements.txt / requirements-dev.txt.
+
+[project.urls]
+Homepage = "https://github.com/example/GitShield"
+
+[tool.setuptools.packages.find]
+where = ["backend"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+pythonpath = ["backend"]
+addopts = [
+    "-ra",
+    "--strict-markers",
+]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "B",   # flake8-bugbear
+    "UP",  # pyupgrade
+]
+
+# FastAPI idiom: `Depends(...)` / `Query(...)` in parameter defaults.
+[tool.ruff.lint.per-file-ignores]
+"backend/app/api/**/*.py" = ["B008"]
+
+[tool.mypy]
+python_version = "3.11"
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
