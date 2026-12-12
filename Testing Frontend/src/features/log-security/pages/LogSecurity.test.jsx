@@ -13,6 +13,7 @@ vi.mock('../services/api', async (importOriginal) => {
     getIncidents: vi.fn(),
     getIncident: vi.fn(),
     getPipelineHealth: vi.fn(),
+    getPipelineDiscrepancies: vi.fn(),
     getCollectors: vi.fn(),
     runSimulation: vi.fn(),
   }
@@ -60,6 +61,7 @@ beforeEach(() => {
   m.getPipelineHealth.mockResolvedValue(HEALTH)
   m.getIncidents.mockResolvedValue(INCIDENTS)
   m.getCollectors.mockResolvedValue([])
+  m.getPipelineDiscrepancies.mockResolvedValue([])
   m.getIncident.mockResolvedValue(null)
 })
 
