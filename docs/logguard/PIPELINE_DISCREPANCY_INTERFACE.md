@@ -1,0 +1,257 @@
+# Pipeline Discrepancy Detection — Integration Interface (CP-15)
+
+Feature branch: `feat/log-pipeline-discrepancy` (worktree `C:/Projects/GitShield-cp15`,
+base commit `ab9f073`). CP-15 is additive: no shared file, schema, contract or
+router is modified. CP-14 work is not touched.
+
+Legend: **[implemented]** ships in this branch and is tested here.
+**[integration]** must be wired by the host before the feature is live.
+
+---
+
+## 1. What the feature does **[implemented]**
+
+It compares expected and observed event counts between pipeline stages:
+
+```
+source (generated) → collector → transmitter → processor → storage
+```
+
+Per transition and window it reports `expected`, `observed`, `missing` (raw gap),
+`unexplained_missing` (gap no evidence can explain), `discrepancy_pct`,
+`threshold_applied` and `state` (`confirmed` / `suspected` / `insufficient` /
+`consistent`). Across windows it reports the first discrepancy stage, sudden
+divergence, persistence, recovery, evidence and confidence.
+
+The engine never claims an exact loss location unless every upstream transition
+was measured and clean. Otherwise the location is reported as unconfirmed.
+
+## 2. Code layout (all new files)
+
+```
+backend/app/logguard/detection/discrepancy/
+  __init__.py      public exports
+  models.py        frozen dataclasses exchanged with the host
+  thresholds.py    DiscrepancyThresholds (all knobs configurable)
+  analyzer.py      analyze_window + analyze_series (pure, no I/O)
+  state.py         DiscrepancyTracker (dedup, recovery, provider protocol)
+  adapter.py       batch -> observation, -> frozen Evidence/Incident
+  views.py         UI-facing Pydantic DTOs
+  router.py        read-only APIRouter factory
+backend/tests/logguard/test_pipeline_discrepancy.py
+backend/tests/logguard/test_pipeline_discrepancy_adapter.py
+backend/tests/logguard/test_pipeline_discrepancy_contract.py
+Testing Frontend/src/features/log-security/discrepancy/
+  discrepancyTypes.ts, pipelineDiscrepancy.ts,
+  PipelineDiscrepancyPanel.jsx, PipelineDiscrepancyPanel.test.jsx
+```
+
+## 3. Detection rules **[implemented]**
+
+1. **Strict comparison.** Percentage path when `expected >= min_volume_threshold`
+   (`unexplained > expected * loss_threshold_pct`), absolute path otherwise
+   (`unexplained > absolute_missing_limit`) — the frozen spec convention.
+2. **Accounted once.** `filtered` and `dead_letter` are consumed at the earliest
+   transition with a drop and never subtracted again. `pending` is in flight: it
+   reduces `unexplained_missing` but can never yield `confirmed`.
+3. **Duplicates are not loss.** `observed > expected` is duplicate/retry
+   inflation: `consistent` under `duplicate_tolerance_pct`, otherwise
+   `suspected`. `missing` stays 0.
+4. **Retries of a window.** Re-deliveries of the same `(source, window_start)`
+   merge with per-key max, so a retry never opens a second incident.
+5. **Timing.** An open window (`is_final=False`) or a late sample
+   (`late_arrival_grace_seconds`) caps the state at `suspected`.
+6. **Low volume.** One absolute-path window stays `suspected`; consecutive
+   windows (`low_volume_confirm_windows`) confirm it (`low_volume_corroborated`).
+7. **Missing counts are insufficient, never zero.** No count, no claim.
+8. **Persistence.** `persist_windows` consecutive lossy windows (gap allowed:
+   `max_window_gap_windows`) → `persistent` + evidence.
+9. **Sudden divergence.** Clean → lossy, or a share jump ≥ `sudden_jump_pct`.
+   Inflation-only windows count as clean.
+10. **Recovery.** `recovery_windows` consecutive windows within
+    `recovery_tolerance_pct` close the incident. Incomplete telemetry instead
+    marks the incident `unverified`; recovery is never assumed.
+11. **Location.** A finding's location is confirmed only when the window named
+    that transition's stage as the first divergence and its evidence supported
+    it. A downstream finding behind an upstream loss is unconfirmed.
+
+**Severity:** suspected → `medium`, `high` at ≥ 10 %; confirmed → `medium`,
+`high` above 5 %, `critical` at ≥ 10 %; a persistent medium becomes `high`.
+**Confidence:** 0.85 confirmed / 0.5 suspected base, up for corroboration and
+persistence, down for low volume, late arrival, pending events, out-of-order
+delivery and an uncertain location. Values are clamped to 0.05–0.95.
+**Dedup key:** `<pipeline_id>:<source_id>:<from_stage>-><to_stage>`.
+
+## 4. Persisting evidence in the frozen contract **[implemented] / [integration]**
+
+`adapter.to_detection_evidence()` maps CP-15 evidence onto the frozen 10-value
+taxonomy. CP-15 only *uses* these types and removes none of them; the test
+asserts the original ten are still present (a subset check, so another feature
+may extend the Literal):
+
+| CP-15 kind | frozen type |
+|---|---|
+| `stage_count_gap`, `persistent_discrepancy`, `sudden_divergence` | `collection_loss` (first stage), `transmission_loss` (second), `processing_loss` (later) |
+| `pending_in_flight`, `late_arrival` | `processing_delay` |
+| `duplicate_or_retry` | `duplicate_inflation` |
+| `intentional_filtering`, `dead_letter` | same name |
+
+Discrepancy numbers travel in `metrics` (unstructured by contract): 
+`discrepancy_evidence_kind`, `state`, `expected`, `observed`,
+`unexplained_count`, `discrepancy_pct`, `window_start`, `dedup_key`,
+`source_id`. `insufficient_telemetry` and `recovery` have no faithful frozen
+type and are deliberately not mapped.
+
+`adapter.to_incident()` requires a `batch_id` (frozen `Incident` requires one).
+Recommended: pass the batch that opened the window. Making
+`incidents.batch_id` nullable is a schema change and needs CP-14 agreement.
+
+## 5. Integration steps (exact)
+
+Not done here, because these files are shared with CP-14.
+
+### 5.1 Router mounting **[integration]** — `backend/app/logguard/main.py`
+```python
+from app.logguard.detection.discrepancy.router import (
+    build_router as build_discrepancy_router,
+)
+# inside build_router():
+router.include_router(build_discrepancy_router(discrepancy_provider), prefix=API_V1)
+```
+`discrepancy_provider` is any `DiscrepancyProvider`; a `DiscrepancyTracker`
+satisfies it. Create one tracker per pipeline definition, in app state.
+
+### 5.2 Telemetry tracker feed **[integration]** — `backend/app/logguard/api/telemetry.py`
+After the existing `detect(...)` call:
+```python
+tracker.record(observation_from_batch(batch, pipeline_id=UUID(pipeline.id)))
+update = tracker.evaluate()
+for discrepancy_incident in update.new_incidents:
+    frozen = to_incident(discrepancy_incident, batch_id=batch.batch_id)
+    if frozen is not None:
+        repo.save_incident(frozen)
+for discrepancy_incident in update.recovered_incidents:
+    # Set status=closed on the stored incident, or record recovery evidence.
+    ...
+```
+Untouched here: no ingestion duplication, no change to the existing detection
+call or its incidents.
+
+### 5.3 Database (only if state must persist) **[integration]**
+Default is in memory. If windows must survive a restart, add one Alembic
+revision with these two tables (nothing existing is altered):
+```sql
+CREATE TABLE pipeline_discrepancy_windows (
+  id VARCHAR(32) PRIMARY KEY,
+  pipeline_id VARCHAR(32) NOT NULL REFERENCES pipelines(id),
+  source_id VARCHAR NOT NULL,
+  window_start DATETIME NOT NULL,
+  window_end DATETIME NOT NULL,
+  counts JSON NOT NULL,
+  received_at DATETIME NULL,
+  is_final BOOLEAN NOT NULL DEFAULT 1,
+  UNIQUE (pipeline_id, source_id, window_start)
+);
+CREATE INDEX ix_pdw_source
+  ON pipeline_discrepancy_windows (pipeline_id, source_id, window_start);
+
+CREATE TABLE pipeline_discrepancy_incident_state (
+  dedup_key VARCHAR PRIMARY KEY,
+  incident_id VARCHAR(32) NOT NULL,
+  status VARCHAR NOT NULL,
+  state VARCHAR NOT NULL,
+  priority VARCHAR NOT NULL,
+  recovery_status VARCHAR NOT NULL,
+  first_discrepancy_stage VARCHAR NOT NULL,
+  detected_at DATETIME NOT NULL,
+  last_seen_at DATETIME NOT NULL,
+  recovered_at DATETIME NULL,
+  occurrence_count INTEGER NOT NULL,
+  peak_discrepancy_pct FLOAT NOT NULL,
+  missing_total INTEGER NOT NULL,
+  revision INTEGER NOT NULL
+);
+```
+Implement them with a `DiscrepancyStore` backed by the repository; the tracker
+interface (`record`, `evaluate`, `list_incidents`, `list_analyses`) stays.
+
+### 5.4 Frontend API **[integration]** — `services/api.ts`
+```ts
+export const getPipelineDiscrepancies = () =>
+  request<DiscrepancyView[]>('/pipeline-discrepancies')
+```
+Types are ready in `discrepancy/discrepancyTypes.ts`.
+
+### 5.5 Dashboard **[integration]** — `pages/LogSecurity.jsx`
+```jsx
+import PipelineDiscrepancyPanel from '../discrepancy/PipelineDiscrepancyPanel'
+...
+<PipelineDiscrepancyPanel views={discrepancies} onRefresh={reload} />
+```
+The panel is self-contained: it does not import `components/` or `lib/`, the
+folders CP-14 is changing.
+
+### 5.6 CP-14 coordination **[integration]**
+* `telemetry.py`, `main.py`, `storage/models.py`, `pages/LogSecurity.jsx`,
+  `services/api.ts`, `types.ts`, `components/` and `lib/` are shared. Agree on
+  one controlled change per file. CP-15 never edits them while CP-14 works.
+* Both features can create incidents. Distinguish them by
+  `created_by`: CP-15 uses `system:pipeline-discrepancy`.
+* Both may use `collection_loss`/`processing_loss` evidence types. CP-15
+  evidence carries `discrepancy_evidence_kind` and `dedup_key` metrics.
+* Do not deduplicate CP-15 incidents by batch: they span windows. Use
+  `dedup_key`.
+* CP-14's local work extends `EvidenceType` with four source-level types
+  (`source_silence`, `volume_drop`, `intermittent_delivery`, `source_recovery`).
+  CP-15 does not use or remove them; its adapter only emits the original ten.
+  Adding types is compatible, removing or renaming them is not.
+* CP-14's local `api/telemetry.py` already calls its own cross-batch detector
+  after `detect(...)`. Add the CP-15 feed (5.2) in the same place, each in its
+  own try/except so one feature's failure cannot drop a batch.
+
+## 6. API (read-only) **[implemented]**
+
+`GET /api/v1/pipeline-discrepancies` → latest window per source.
+`GET /api/v1/pipeline-discrepancies/incidents` → feature-owned incidents.
+`GET /api/v1/pipeline-discrepancies/sources/{source_id}` → one view or `null`.
+No write endpoint: CP-15 does not re-implement telemetry ingestion.
+
+## 7. Implemented vs integration-dependent
+
+| Capability | Status |
+|---|---|
+| Window comparison, states, missing/pct/expected/observed | implemented, tested |
+| First discrepancy stage + location certainty | implemented, tested |
+| Sudden divergence, persistence, recovery | implemented, tested |
+| Duplicate/retry, late window, out-of-order, low volume, insufficient telemetry | implemented, tested |
+| Incident dedup, escalation, recovery close | implemented, tested |
+| Evidence mapping to frozen types; frozen incident projection | implemented, tested |
+| UI panel, types and helpers | implemented, tested (component tests; not viewed in a browser) |
+| Live telemetry feed, API mount, persisted state, dashboard mount | integration-dependent |
+
+## 8. Known limitations
+
+* State is in memory until 5.3 is implemented.
+* Only the `generated/collected/transmitted/processed/stored` keys are
+  understood by default (`PipelineDefinition.count_keys` is configurable).
+* One batch is one window unless metadata supplies `window_start`/`window_end`.
+* Low-volume discrepancies need two windows to confirm.
+* Batch-level tallies are attributed to the earliest dropping transition.
+* A loss that moves to another stage opens a new incident; the old one recovers.
+* Recovery evidence and insufficient telemetry stay out of the frozen
+  `detection_evidence` table (no faithful type exists).
+
+## 9. Rollback
+
+CP-15 is one commit of new files only. To roll back before integration:
+```bash
+git checkout feat/logguard-consolidation   # in the CP-15 worktree, if reviewing
+```
+or drop the commit while on the branch:
+```bash
+git revert --no-edit <commit>
+```
+No data migration, config change or shared file is involved, so no other step is
+needed. If 5.2/5.3 were integrated, remove the feed call and drop the two new
+tables in a separate migration; existing incidents created by CP-15 remain
+readable because they use the frozen schema.
