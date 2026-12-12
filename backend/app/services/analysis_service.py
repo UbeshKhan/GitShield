@@ -31,6 +31,8 @@ from ..agents import (
     ReportGenerationAgent,
     SecurityAnalysisAgent,
 )
+from ..code_intelligence import build_code_index
+from ..code_intelligence.models import CodeIndex
 from ..config import Settings, get_settings
 from ..github_integration import FileFetcher, GitHubClient, GitHubRepository
 from ..llm import LLMProvider, build_provider
@@ -76,6 +78,9 @@ class AnalysisService:
         self.runs = runs or RunStore()
         self.reports = reports or ReportStore()
         self._lock = threading.Lock()
+        self._concurrency_semaphore = threading.BoundedSemaphore(
+            max(1, self.settings.max_concurrent_analyses)
+        )
 
     # -- entry points ----------------------------------------------------- #
     def start_analysis(
@@ -109,7 +114,8 @@ class AnalysisService:
     def _execute_and_persist(self, run_id: str, owner: str, name: str, branch: str) -> None:
         self.runs.update(run_id, AnalysisStatus.RUNNING.value, started=True)
         try:
-            out = self.execute(owner, name, branch)
+            with self._concurrency_semaphore:
+                out = self.execute(owner, name, branch)
             self.runs.update(
                 run_id,
                 AnalysisStatus.COMPLETED.value,
@@ -152,8 +158,13 @@ class AnalysisService:
         # 2) file filtering ------------------------------------------------- #
         sf = [f.as_source_file() for f in files]
 
+        # 2b) build code intelligence index (if enabled) -------------------- #
+        code_index: CodeIndex | None = None
+        if self.settings.code_intel_enabled:
+            code_index = build_code_index(sf, max_files=self.settings.code_intel_max_files)
+
         # 3) planner --------------------------------------------------------- #
-        planner = PlannerAgent(self.provider)
+        planner = PlannerAgent(self.provider, code_index=code_index)
         plan = planner.run(sf, repo_meta)
 
         # 4) analysis agents --------------------------------------------------- #
@@ -169,21 +180,35 @@ class AnalysisService:
             findings.extend(res.findings)
 
         if PlanAgentDecision.BUG_DETECTION in plan.enabled_agents:
-            _run_agent(BugDetectionAgent(self.provider))
+            _run_agent(BugDetectionAgent(self.provider, code_index=code_index))
         if PlanAgentDecision.SECURITY in plan.enabled_agents:
-            _run_agent(SecurityAnalysisAgent(self.provider))
+            _run_agent(SecurityAnalysisAgent(self.provider, code_index=code_index))
         if PlanAgentDecision.CODE_QUALITY in plan.enabled_agents:
-            _run_agent(CodeQualityAgent(self.provider))
+            _run_agent(CodeQualityAgent(self.provider, code_index=code_index))
         if PlanAgentDecision.DEPENDENCIES in plan.enabled_agents:
-            _run_agent(DependencyAnalysisAgent(self.provider))
+            _run_agent(DependencyAnalysisAgent(self.provider, code_index=code_index))
 
         # 5) findings merge ------------------------------------------------------ #
         from ..models import Finding
         from ..services.report_service import dedupe_and_prioritize
+        from ..verification import FindingVerificationService
 
-        merged = dedupe_and_prioritize(
-            [Finding.model_validate(f) if isinstance(f, dict) else f for f in findings]
-        )
+        raw_findings = [Finding.model_validate(f) if isinstance(f, dict) else f for f in findings]
+
+        # 5b) finding verification ----------------------------------------------- #
+        verifier = FindingVerificationService(self.provider)
+        verified_pairs = verifier.verify_findings(raw_findings, sf, code_index)
+
+        # Attach verification metadata to each finding
+        verified_findings: list[Finding] = []
+        for finding, vr in verified_pairs:
+            finding.verification_status = vr.status.value
+            finding.verification_confidence = vr.confidence
+            finding.verification_reasoning = vr.reasoning
+            # Preserve all findings (even rejected ones, but note status in extra or audit)
+            verified_findings.append(finding)
+
+        merged = dedupe_and_prioritize(verified_findings)
 
         # 6) report agent ------------------------------------------------------------ #
         report_agent = ReportGenerationAgent(self.provider)

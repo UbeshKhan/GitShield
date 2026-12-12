@@ -71,7 +71,7 @@ class BugDetectionAgent(Agent):
             "bug_detection",
             {
                 "repo": repo_payload(owner, repo_name, branch),
-                "files": files_payload(target),
+                "files": files_payload(target, code_index=self.code_index),
             },
             _INSTRUCTIONS,
             max_tokens=4096,
