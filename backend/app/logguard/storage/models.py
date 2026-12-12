@@ -256,6 +256,46 @@ class DiscrepancyPipelineStateRow(Base):
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
 
+class DiscrepancyProcessingJobRow(Base):
+    """Durable CP-15 processing job / outbox row (CP-16.3.1).
+
+    One row per ingested telemetry batch that needs CP-15 discrepancy
+    evaluation. Created in the same transaction as the telemetry batch, so a
+    committed batch can never be left without a durable pending record.
+
+    Workers claim jobs with a lease. If a worker crashes or the lease expires,
+    another worker can reclaim the job. Attempts are bounded; exhausted jobs
+    move to ``failed`` (terminal) and remain visible for operators.
+    """
+
+    __tablename__ = "pipeline_discrepancy_jobs"
+    __table_args__ = (
+        UniqueConstraint("batch_id", "pipeline_id", name="uq_pdj_batch_pipeline"),
+        Index("ix_pdj_status_next", "status", "next_attempt_at"),
+        Index("ix_pdj_status_lease", "status", "lease_expires_at"),
+        Index("ix_pdj_pipeline_status", "pipeline_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    batch_id: Mapped[str] = mapped_column(
+        String(32), ForeignKey("telemetry_batches.id"), nullable=False
+    )
+    pipeline_id: Mapped[str] = mapped_column(
+        String(32), ForeignKey("pipelines.id"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String, nullable=False, default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    claimed_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    claimed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
+
+
 
 def uuid_hex(value: UUID | str) -> str:
     """Canonical storage form: 32-char hex."""

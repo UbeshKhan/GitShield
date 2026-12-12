@@ -342,12 +342,17 @@ def test_read_api_reflects_state_written_by_another_worker(db_path):
 
 
 def test_write_lock_timeout_is_bounded_and_keeps_the_batch(db_path, monkeypatch):
-    from app.logguard.detection.pipeline_discrepancies import track_batch
+    from app.logguard.detection.pipeline_discrepancies import (
+        drain_discrepancy_jobs,
+        enqueue_discrepancy_job,
+    )
     from app.logguard.ingestion.ingestion import IngestionService
     from app.logguard.ingestion.normalizer import normalize_batch
 
     monkeypatch.setenv("DISCREPANCY_STATE_SYNC_TIMEOUT_SECONDS", "0.2")
     monkeypatch.setenv("DISCREPANCY_STATE_MAX_ATTEMPTS", "1")
+    monkeypatch.setenv("DISCREPANCY_JOB_MAX_ATTEMPTS", "3")
+    monkeypatch.setenv("DISCREPANCY_JOB_RETRY_DELAY_SECONDS", "0")
     get_settings.cache_clear()
 
     start = T0 + timedelta(minutes=1)
@@ -376,35 +381,40 @@ def test_write_lock_timeout_is_bounded_and_keeps_the_batch(db_path, monkeypatch)
     batch = normalize_batch(payload)
     engine = make_engine(f"sqlite:///{db_path}")
     factory = make_session_factory(engine)
+    # Batch + durable job committed in same tx (the CP-16.3.1 guarantee).
     with session_scope(factory) as session:
         IngestionService(session).ingest_batch(batch)
+        enqueue_discrepancy_job(session, batch.batch_id, PIPELINE_ID)
 
-    # Another worker holds the write lock.
+    # Another worker holds the write lock during drain/processing.
     holder = sqlite3.connect(str(db_path), timeout=0)
     holder.execute("BEGIN IMMEDIATE")
     try:
-        with session_scope(factory) as session:
-            started = time.monotonic()
-            with pytest.raises(Exception) as excinfo:
-                track_batch(session, batch, PIPELINE_ID)
-            elapsed = time.monotonic() - started
-        assert "locked" in str(excinfo.value).lower()
-        assert elapsed < 10.0  # bounded by the configured timeout, not hung
+        started = time.monotonic()
+        drain_discrepancy_jobs(engine, limit=10)  # bounded; job remains retryable
+        elapsed = time.monotonic() - started
+        assert elapsed < 10.0
     finally:
         holder.rollback()
         holder.close()
 
-    assert _windows(db_path) == []  # nothing half-written by the failed unit
-
+    # Batch and durable job remain; discrepancy state was not half-written.
     with session_scope(factory) as session:
-        track_batch(session, batch, PIPELINE_ID)
-    assert len(_windows(db_path)) == 1
-
-    with session_scope(factory) as session:
-        # The telemetry batch itself was never removed.
+        from app.logguard.detection.discrepancy.jobs import DiscrepancyJobStore
         from app.logguard.storage.models import TelemetryBatchRow
-
         assert session.get(TelemetryBatchRow, batch.batch_id.hex) is not None
+        jobs = DiscrepancyJobStore(session).list_jobs()
+        assert len(jobs) == 1
+        assert jobs[0].status in {"pending", "processing", "failed"}
+    assert _windows(db_path) == []
+
+    # Retry/next drain succeeds after lock is released.
+    drain_discrepancy_jobs(engine, limit=10)
+    assert len(_windows(db_path)) == 1
+    with session_scope(factory) as session:
+        from app.logguard.detection.discrepancy.jobs import DiscrepancyJobStore
+        jobs = DiscrepancyJobStore(session).list_jobs()
+        assert len(jobs) == 1 and jobs[0].status == "completed"
 
 
 def test_migration_adds_the_coordination_table() -> None:

@@ -71,6 +71,18 @@ class Settings(BaseSettings):
     #: Base delay between attempts, in seconds (linear backoff).
     discrepancy_state_retry_delay_seconds: float = 0.05
 
+    # Durable discrepancy processing jobs (CP-16.3.1; additive).
+    #: Max processing attempts before a job is marked terminally failed.
+    discrepancy_job_max_attempts: int = 5
+    #: Seconds a claimed job lease is held before another worker may reclaim it.
+    discrepancy_job_lease_seconds: float = 30.0
+    #: Base retry delay in seconds (exponential backoff, capped).
+    discrepancy_job_retry_delay_seconds: float = 1.0
+    #: Maximum retry delay in seconds.
+    discrepancy_job_retry_max_delay_seconds: float = 60.0
+    #: Max jobs drained per inline drain pass (bounded; 0 disables inline drain).
+    discrepancy_job_drain_limit: int = 20
+
     # Storage (Alembic is the only migration path, matrix A2).
     database_url: str = ""
 
