@@ -52,6 +52,16 @@ class Settings(BaseSettings):
     intermittent_min_gaps: int = 3
     intermittent_min_gap_minutes: float = 2.0
 
+    # Pipeline discrepancy persistence and retention (CP-16.2; additive —
+    # new env vars, every frozen field above is unchanged).
+    #: Windows kept per (pipeline, source); older windows are deleted.
+    discrepancy_max_windows_per_source: int = 2880
+    #: Windows older than this (relative to the newest window) are deleted.
+    #: Open discrepancies keep their windows: the age rule is skipped.
+    discrepancy_window_retention_hours: float = 48.0
+    #: Closed discrepancy state rows older than this are deleted.
+    discrepancy_state_retention_days: float = 30.0
+
     # Storage (Alembic is the only migration path, matrix A2).
     database_url: str = ""
 

@@ -13,12 +13,15 @@ from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    Boolean,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    true,
 )
 from sqlalchemy.dialects.sqlite import JSON as SqliteJSON
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -165,6 +168,75 @@ class CollectorRow(Base):
     port: Mapped[int] = mapped_column(Integer, nullable=False)
     metrics_endpoint: Mapped[str] = mapped_column(String, nullable=False)
     last_seen: Mapped[datetime | None] = mapped_column(nullable=True)
+
+
+class DiscrepancyWindowRow(Base):
+    """Durable CP-15 window sample (CP-16.2).
+
+    One row per (pipeline, source, window_start). A re-delivery of the same
+    window updates the row with merged counts, so duplicate batches can never
+    create a second window or corrupt a counter.
+    """
+
+    __tablename__ = "pipeline_discrepancy_windows"
+    __table_args__ = (
+        UniqueConstraint(
+            "pipeline_id", "source_id", "window_start", name="uq_pdw_window"
+        ),
+        Index("ix_pdw_source", "pipeline_id", "source_id", "window_start"),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    pipeline_id: Mapped[str] = mapped_column(
+        String(32), ForeignKey("pipelines.id"), nullable=False
+    )
+    source_id: Mapped[str] = mapped_column(String, nullable=False)
+    window_start: Mapped[datetime] = mapped_column(nullable=False)
+    window_end: Mapped[datetime] = mapped_column(nullable=False)
+    counts: Mapped[dict] = mapped_column(SqliteJSON, nullable=False, default=dict)
+    received_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    is_final: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
+
+
+class DiscrepancyIncidentStateRow(Base):
+    """Durable CP-15 tracker state for one dedup key (CP-16.2).
+
+    Keeps the open incident identity and its counters, so a restart resumes the
+    same incident instead of opening a duplicate. `incident_row_id` points at
+    the frozen `incidents` row that displays it.
+    """
+
+    __tablename__ = "pipeline_discrepancy_incidents"
+    __table_args__ = (Index("ix_pdi_status", "status"),)
+
+    dedup_key: Mapped[str] = mapped_column(String, primary_key=True)
+    pipeline_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    source_id: Mapped[str] = mapped_column(String, nullable=False)
+    incident_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    incident_row_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    from_stage: Mapped[str] = mapped_column(String, nullable=False)
+    to_stage: Mapped[str] = mapped_column(String, nullable=False)
+    first_discrepancy_stage: Mapped[str] = mapped_column(String, nullable=False)
+    state: Mapped[str] = mapped_column(String, nullable=False)
+    priority: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    recovery_status: Mapped[str] = mapped_column(String, nullable=False)
+    detected_at: Mapped[datetime] = mapped_column(nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(nullable=False, index=True)
+    recovered_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    occurrence_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    peak_discrepancy_pct: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    missing_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    expected_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    persistent: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    sudden: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    location_certain: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
 
 
 def uuid_hex(value: UUID | str) -> str:
