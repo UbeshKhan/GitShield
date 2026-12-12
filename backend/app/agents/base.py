@@ -6,6 +6,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..code_intelligence.models import CodeIndex
 from ..llm import LLMProvider, LLMResult
 from ..llm.tasks import SYSTEM_PROMPT, build_task_prompt, parse_task_response
 from ..models import Finding, SourceFileContent
@@ -28,21 +29,45 @@ class AgentResult:
         return f"{self.agent}: {len(self.findings)} finding(s) via {source}"
 
 
-def files_payload(files: list[SourceFileContent]) -> list[dict[str, Any]]:
-    """Serialise files for a provider prompt (bounded to keep prompts small)."""
+def files_payload(
+    files: list[SourceFileContent],
+    code_index: CodeIndex | None = None,
+    max_chars_per_file: int = 12000,
+) -> list[dict[str, Any]]:
+    """Serialise files for a provider prompt.
+
+    When a ``code_index`` is provided, each file entry is enriched with
+    targeted context (enclosing symbol, relevant imports, call
+    relationships) instead of the raw 12 KB truncation. This reduces
+    token consumption and gives the AI model focused context.
+    """
     out: list[dict[str, Any]] = []
     for f in files:
         content = f.content
-        truncated = len(content) > 12000
-        out.append(
-            {
-                "path": f.path,
-                "language": f.language,
-                "size_bytes": f.size_bytes,
-                "truncated": truncated,
-                "content": content[:12000],
-            }
-        )
+        truncated = len(content) > max_chars_per_file
+
+        entry: dict[str, Any] = {
+            "path": f.path,
+            "language": f.language,
+            "size_bytes": f.size_bytes,
+            "truncated": truncated,
+            "content": content[:max_chars_per_file],
+        }
+
+        # Enrich with code intelligence context when available
+        if code_index is not None and f.path in code_index.files:
+            from ..code_intelligence.retrieval import build_prompt_context
+
+            context_block = build_prompt_context(
+                code_index,
+                [f],
+                f.path,
+                target_line=None,  # whole-file context
+                max_chars=max_chars_per_file,
+            )
+            entry["context"] = context_block
+
+        out.append(entry)
     return out
 
 
@@ -130,8 +155,13 @@ class Agent:
 
     name: str = "agent"
 
-    def __init__(self, provider: LLMProvider) -> None:
+    def __init__(
+        self,
+        provider: LLMProvider,
+        code_index: CodeIndex | None = None,
+    ) -> None:
         self.provider = provider
+        self.code_index = code_index
         self._last_fallback_reason = ""
 
     # -- helpers --------------------------------------------------------- #
@@ -161,7 +191,8 @@ class Agent:
             return {"findings": []}
 
     # -- to be implemented ---------------------------------------------- #
-    def run(self, *args: Any, **kwargs: Any) -> AgentResult:
+    def run(self, *args: Any, **kwargs: Any) -> Any:
+        """Run the agent. Subclasses may return AgentResult or Plan."""
         raise NotImplementedError
 
 
