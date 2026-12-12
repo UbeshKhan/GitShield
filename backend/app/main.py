@@ -12,13 +12,17 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from . import __app_name__, __version__
 from .api.routes import analysis, github, health, reports
 from .config import get_settings
+from .logguard.api.errors import (
+    http_exception_handler,
+    unhandled_exception_handler,
+)
 from .logguard.main import build_router as build_logguard_router
 from .storage import init_db
 from .utils.file_filter import SUPPORTED_SOURCE_EXTENSIONS
@@ -138,6 +142,15 @@ def create_app() -> FastAPI:
     # app/logguard/api/dependencies.py:get_db), so no startup hook is needed
     # here and existing GitShield behavior is untouched.
     app.include_router(build_logguard_router())
+
+    # Install LogGuard's frozen error envelope on the host app so LogGuard
+    # responses (400/401/403/404/409/429/500) use {detail, status, timestamp}
+    # with generic 500s, matching the standalone LogGuard app (matrix §4.1).
+    # LogGuard performs manual validation via api_error() (raises HTTPException),
+    # so http_exception_handler covers its frozen 400 envelope; GitShield's own
+    # FastAPI default validation behavior (422) is intentionally preserved.
+    app.add_exception_handler(HTTPException, http_exception_handler)
+    app.add_exception_handler(Exception, unhandled_exception_handler)
 
     @app.get("/", include_in_schema=False)
     def root() -> dict:

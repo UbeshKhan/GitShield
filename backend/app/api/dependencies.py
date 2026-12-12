@@ -3,18 +3,21 @@ from __future__ import annotations
 import hmac
 import logging
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends
 from fastapi.security import APIKeyHeader
 
 from ..config import Settings, get_settings
 from ..github_integration import GitHubClient
+from ..logguard.api.errors import api_error
 from ..services import AnalysisService
 from ..storage import ReportStore
 
 logger = logging.getLogger(__name__)
 
 #: Header name for the API key.
-_AUTH_HEADER = APIKeyHeader(name="X-API-Key", auto_error=False)
+#: Standardized on ``X-API-KEY`` to match the frozen LogGuard contract
+#: (matrix A14) used across the consolidated product.
+_AUTH_HEADER = APIKeyHeader(name="X-API-KEY", auto_error=False)
 
 
 def get_configuration() -> Settings:
@@ -56,8 +59,8 @@ def require_auth(
         # Auth disabled — no key required.
         return ""
     if api_key is None:
-        raise HTTPException(status_code=403, detail="Not authenticated")
+        raise api_error(401, "Missing X-API-KEY header")
     # Use constant-time comparison to avoid timing side-channels.
     if not hmac.compare_digest(api_key, expected):
-        raise HTTPException(status_code=403, detail="Invalid API key")
+        raise api_error(403, "Invalid API key")
     return api_key
