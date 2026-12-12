@@ -282,15 +282,28 @@ Done:
 * **Dashboard** (`pages/LogSecurity.jsx`, `services/api.ts`): CP-15 panel next
   to CP-14's missing-sources section, with loading, empty and error states.
 
-Persistence is deferred: tracker state is in memory, per process. Two
-consequences, both accepted for this integration:
+Persistence is deferred: window history is in memory, per process. Current
+behavior after a restart:
 
-1. After a restart the tracker is empty. A discrepancy that is still active
-   opens a **new** incident; the previous open row is not updated and stays
-   open until someone closes it.
-2. Tracker history grows with every window per source. There is no pruning
-   yet, so a long-running process needs the persisted store (section 5.3) or a
-   retention job.
+1. The tracker is empty, so it treats the next finding as new. Before
+   inserting, the host looks for an open `system:pipeline-discrepancy`
+   incident whose evidence `dedup_key` matches. If one exists, the new
+   incident reattaches to that row: priority escalates and a later recovery
+   closes the existing row. **No duplicate open incident is created.**
+2. History itself is still lost. After a restart, recovery needs
+   `recovery_windows` fresh windows, persistence counters
+   (`occurrence_count`, `peak_discrepancy_pct`) restart from the new window,
+   and a discrepancy that moves to another transition opens a separate
+   incident as before.
+3. Tracker history grows with every window per source. There is no pruning
+   yet. At one window per minute that is about 1440 samples per source per
+   day, which is small but unbounded; a long-running process needs the
+   persisted store (section 5.3) with a retention policy.
+
+Production risk of the deferred store: after a deploy, an incident that was
+open can stay `open` while its condition has ended, until new windows prove
+recovery; and `GET /pipeline-discrepancies` returns only windows seen by the
+current process.
 
 Deduplication is per process and per `dedup_key`; the `dedup_key` is stored in
 each frozen evidence item's `metrics`, so duplicates can still be found in the

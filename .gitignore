@@ -9,8 +9,10 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+# Python sdist output at the repository root only. Unanchored `lib/` used to
+# hide the frontend's src/lib folders (dashboard source, not a Python library).
+/lib/
+/lib64/
 parts/
 sdist/
 var/
@@ -63,6 +65,8 @@ data/
 *.db
 *.sqlite3
 *.log
+# The sample log is a committed test/Vector fixture, not runtime output.
+!deployment/vector/app.log
 
 # Reports generated during runs
 reports/*
