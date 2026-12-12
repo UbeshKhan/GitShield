@@ -87,22 +87,29 @@ function SourceView({ view }) {
       <p className="mt-2 text-xs text-slate-500">{locationLabel(view)}</p>
 
       {view.stages.length > 0 ? (
-        <table className="mt-3 w-full" aria-label={`Stage counts for ${view.source_id}`}>
-          <thead>
-            <tr className="text-[11px] uppercase tracking-wide text-slate-500">
-              <th className="pb-1 text-left font-medium">Stage transition</th>
-              <th className="pb-1 text-right font-medium">Expected → observed</th>
-              <th className="pb-1 text-right font-medium">Missing</th>
-              <th className="pb-1 text-right font-medium">Discrepancy</th>
-              <th className="pb-1 text-right font-medium">State</th>
-            </tr>
-          </thead>
-          <tbody>
-            {view.stages.map((row) => (
-              <StageRow key={`${row.from_stage}-${row.stage}`} row={row} />
-            ))}
-          </tbody>
-        </table>
+        // Narrow screens: scroll the 5-column table inside the card instead of
+        // widening the whole page.
+        <div className="mt-3 overflow-x-auto">
+          <table
+            className="w-full min-w-[420px]"
+            aria-label={`Stage counts for ${view.source_id}`}
+          >
+            <thead>
+              <tr className="text-[11px] uppercase tracking-wide text-slate-500">
+                <th className="pb-1 text-left font-medium">Stage transition</th>
+                <th className="pb-1 text-right font-medium">Expected → observed</th>
+                <th className="pb-1 text-right font-medium">Missing</th>
+                <th className="pb-1 text-right font-medium">Discrepancy</th>
+                <th className="pb-1 text-right font-medium">State</th>
+              </tr>
+            </thead>
+            <tbody>
+              {view.stages.map((row) => (
+                <StageRow key={`${row.from_stage}-${row.stage}`} row={row} />
+              ))}
+            </tbody>
+          </table>
+        </div>
       ) : (
         <p className="mt-3 text-sm text-slate-500">No stage counts reported for this window.</p>
       )}
