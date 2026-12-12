@@ -63,6 +63,14 @@ def ingest_batch(
     for incident in result.incidents:
         repo.save_incident(incident)
 
+    # CP-14: run source disappearance and pipeline discrepancy detection across batches.
+    try:
+        from app.logguard.detection.disappearance import evaluate_source_disappearance
+        evaluate_source_disappearance(db, batch, UUID(pipeline.id), thresholds)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).warning("Source disappearance evaluation failed", exc_info=True)
+
     return BatchAcceptedDTO(
         batch_id=str(batch.batch_id),
         ingestion_time=iso_ms(batch.ingestion_time) or "",

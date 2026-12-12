@@ -4,6 +4,12 @@ Frozen contract source: LOGGUARD_CONTRACT_TEST_MATRIX.md §1.6.
 The `type` Literal is the 10-value evidence taxonomy; `metrics` is an
 unstructured Dict[str, Any] (per-type required keys are asserted in tests, not
 enforced here, per matrix decision A15).
+
+CP-14 additive extension: the 10-value taxonomy is *extended* (never
+mutated) with four source-level disappearance types. The frozen contract
+could not express between-batch source silence, volume drops, intermittent
+delivery, or recovery; no existing type, endpoint shape, or DTO field
+changes. The DB column is plain String (no migration required).
 """
 from __future__ import annotations
 
@@ -24,6 +30,11 @@ EvidenceType = Literal[
     'counter_reset',
     'out_of_order',
     'multi_stage_loss',
+    # CP-14 additions (source-level disappearance detection).
+    'source_silence',
+    'volume_drop',
+    'intermittent_delivery',
+    'source_recovery',
 ]
 
 
