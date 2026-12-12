@@ -1,0 +1,9 @@
+# Intentionally old and vulnerable Python dependencies for testing.
+# Do NOT install these in a real environment.
+requests==2.4.1
+urllib3==1.26.18
+pyyaml==5.1
+flask==2.0.0
+django==2.2.0
+pillow==9.0.0
+numpy==1.20.0

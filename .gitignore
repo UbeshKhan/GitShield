@@ -1,0 +1,88 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+# Python sdist output at the repository root only. Unanchored `lib/` used to
+# hide the frontend's src/lib folders (dashboard source, not a Python library).
+/lib/
+/lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Testing / coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+coverage/
+coverage.xml
+*.coverage
+
+# Linting / type checking
+.ruff_cache/
+.mypy_cache/
+.pyre/
+.pytype/
+dmypy.json
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Application data
+data/
+*.db
+*.sqlite3
+*.log
+# The sample log is a committed test/Vector fixture, not runtime output.
+!deployment/vector/app.log
+
+# Reports generated during runs
+reports/*
+!reports/.gitkeep
+
+# Docker
+docker/
+
+# Local backups
+/backup/
+
+# Scratch and experimental workspaces
+/scratch/
+/logguard-experiment/
+
+# Local logs and debug outputs
+/api_output.txt
+/backend/debug_js.py
+/backend/test_import_check.py

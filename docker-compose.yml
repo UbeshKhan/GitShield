@@ -1,0 +1,36 @@
+# GitShield - single-container compose file.
+#
+# Only one service is defined on purpose: the backend.
+# No GPU, no database service, no extra containers. The SQLite database
+# lives on a local volume, and the app runs in mock mode unless you mount
+# a .env providing real API keys.
+#
+# Usage:
+#   docker compose up --build
+#   # point your editor at http://localhost:8000/docs
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: gitshield-backend:latest
+    container_name: gitshield-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - APP_ENV=production
+      - AI_PROVIDER=${AI_PROVIDER:-mock}
+      - DATABASE_PATH=/app/data/gitshield.db
+      # Optional: uncomment and set these to enable real providers
+      # - GEMINI_API_KEY=${GEMINI_API_KEY}
+      # - GROQ_API_KEY=${GROQ_API_KEY}
+      # - GITHUB_TOKEN=${GITHUB_TOKEN}
+    volumes:
+      - gitshield-data:/app/data
+      - gitshield-reports:/app/reports
+    restart: unless-stopped
+
+volumes:
+  gitshield-data:
+  gitshield-reports:
