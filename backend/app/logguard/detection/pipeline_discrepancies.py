@@ -7,9 +7,13 @@ existing `StorageRepository`, and closes the stored incident when CP-15 reports
 a recovery.
 
 Deliberately additive: no frozen model, router, DTO or table is changed.
-State is in memory (see `docs/logguard/PIPELINE_DISCREPANCY_INTERFACE.md`);
-if the process restarts, the tracker starts empty and a discrepancy that is
-still active opens a new incident instead of updating the previous one.
+Window history is in memory (see
+`docs/logguard/PIPELINE_DISCREPANCY_INTERFACE.md` section 10). After a restart
+the tracker starts empty, so its next finding is treated as new. To keep the
+incident table clean, a new finding whose `dedup_key` already has an open
+`system:pipeline-discrepancy` incident reattaches to that stored row instead of
+inserting a duplicate; later escalation and recovery then target the existing
+row.
 """
 from __future__ import annotations
 
@@ -17,7 +21,8 @@ import logging
 import threading
 from uuid import UUID
 
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
 
 from app.logguard.detection.discrepancy import (
     DiscrepancyThresholds,
@@ -40,6 +45,9 @@ PRIORITY_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 _lock = threading.Lock()
 _trackers: dict[UUID, DiscrepancyTracker] = {}
 _definitions: dict[UUID, PipelineDefinition] = {}
+#: dedup_key -> stored incident row id (hex). Survives tracker rebuilds by
+#: re-read from the database, so it is not required across restarts.
+_row_ids: dict[str, str] = {}
 
 
 def _definition_for(pipeline_id: UUID) -> PipelineDefinition:
@@ -83,6 +91,7 @@ def reset_trackers() -> None:
     with _lock:
         _trackers.clear()
         _definitions.clear()
+        _row_ids.clear()
 
 
 class RuntimeDiscrepancyProvider:
@@ -124,6 +133,13 @@ def track_batch(
 
     repo = StorageRepository(session)
     for incident in update.new_incidents:
+        existing = _existing_open_row(session, incident.dedup_key)
+        if existing is not None:
+            # Restart (or a second tracker instance): reattach to the open row
+            # this feature already stored for the same dedup key.
+            _row_ids[incident.dedup_key] = existing.id
+            _escalate(session, existing, incident.priority)
+            continue
         frozen = to_incident(
             incident, batch_id=batch.batch_id, definition=_definition_for(pipeline_id)
         )
@@ -133,6 +149,7 @@ def track_batch(
             )
             continue
         repo.save_incident(frozen)
+        _row_ids[incident.dedup_key] = incident.id.hex
 
     for incident in update.recovered_incidents:
         _close_incident_row(session, incident)
@@ -143,7 +160,26 @@ def track_batch(
     return update
 
 
+def _existing_open_row(session: Session, dedup_key: str) -> IncidentRow | None:
+    """Open CP-15 incident already stored for this dedup key, if any."""
+    rows = session.scalars(
+        select(IncidentRow)
+        .options(selectinload(IncidentRow.evidence))
+        .where(IncidentRow.created_by == CREATED_BY, IncidentRow.status == "open")
+    ).all()
+    for row in rows:
+        for evidence in row.evidence:
+            if (evidence.metrics or {}).get("dedup_key") == dedup_key:
+                return row
+    return None
+
+
 def _row_for(session: Session, incident: DiscrepancyIncident) -> IncidentRow | None:
+    row_id = _row_ids.get(incident.dedup_key)
+    if row_id is not None:
+        row = session.get(IncidentRow, row_id)
+        if row is not None:
+            return row
     return session.get(IncidentRow, incident.id.hex)
 
 
@@ -161,6 +197,10 @@ def _reflect_update(session: Session, incident: DiscrepancyIncident) -> None:
     row = _row_for(session, incident)
     if row is None:
         return
-    if PRIORITY_RANK.get(incident.priority, 0) > PRIORITY_RANK.get(row.priority, 0):
-        row.priority = incident.priority
+    _escalate(session, row, incident.priority)
+
+
+def _escalate(session: Session, row: IncidentRow, priority: str) -> None:
+    if PRIORITY_RANK.get(priority, 0) > PRIORITY_RANK.get(row.priority, 0):
+        row.priority = priority
         session.flush()

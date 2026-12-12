@@ -163,6 +163,34 @@ def test_cp15_deduplicates_repeated_windows_and_recovers_its_incident(client):
     assert cp15_after[0]["status"] == "closed"
 
 
+def test_restart_reattaches_to_the_open_incident_instead_of_duplicating(client):
+    """Simulated process restart: tracker state is lost, the row is not."""
+    _post(client, T0, CLEAN_COUNTS)
+    _post(client, T0 + timedelta(minutes=1), LOSSY_COUNTS)
+    cp15 = _by_owner(_incidents(client), CP15)
+    assert len(cp15) == 1
+    incident_id = cp15[0]["id"]
+
+    reset_trackers()  # the tracker is empty again; the database row remains
+
+    _post(client, T0 + timedelta(minutes=2), LOSSY_COUNTS)
+    _post(client, T0 + timedelta(minutes=3), LOSSY_COUNTS)
+
+    after_restart = _by_owner(_incidents(client), CP15)
+    assert len(after_restart) == 1
+    assert after_restart[0]["id"] == incident_id
+    assert after_restart[0]["status"] == "open"
+
+    # Recovery after the restart still closes that original row.
+    _post(client, T0 + timedelta(minutes=4), CLEAN_COUNTS)
+    _post(client, T0 + timedelta(minutes=5), CLEAN_COUNTS)
+
+    closed = _by_owner(_incidents(client), CP15)
+    assert len(closed) == 1
+    assert closed[0]["id"] == incident_id
+    assert closed[0]["status"] == "closed"
+
+
 def test_cp14_recovery_still_closes_its_incident(client):
     _post(client, T0, CLEAN_COUNTS)
     _post(client, T0 + timedelta(minutes=20), LOSSY_COUNTS)
