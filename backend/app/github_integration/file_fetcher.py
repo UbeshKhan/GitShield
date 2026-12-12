@@ -11,8 +11,8 @@ import base64
 import logging
 
 from ..config import Settings, get_settings
-from ..models import RepoSourceFile
-from ..utils.file_filter import SourceFile, is_source_file
+from ..models import RepoSourceFile, SourceFileContent
+from ..utils.file_filter import is_source_file
 from .client import GitHubAPIError, GitHubClient
 
 logger = logging.getLogger(__name__)
@@ -105,7 +105,7 @@ class FileFetcher:
                 files.append(f)
         return files
 
-    def to_source_files(self, files: list[RepoSourceFile]) -> list[SourceFile]:
+    def to_source_files(self, files: list[RepoSourceFile]) -> list[SourceFileContent]:
         return [f.as_source_file() for f in files]
 
 

@@ -25,7 +25,7 @@ from ..utils.logging import register_secret
 logger = logging.getLogger(__name__)
 
 RETRYABLE_STATUS = {403, 429}
-MAX_RETRIES = 3
+DEFAULT_MAX_RETRIES = 3
 
 
 class GitHubAPIError(Exception):
@@ -49,11 +49,15 @@ class GitHubClient:
         base_url: str | None = None,
         settings: Settings | None = None,
         timeout: float | None = None,
+        max_retries: int | None = None,
     ) -> None:
         self._settings = settings or get_settings()
         self.base_url = (base_url or self._settings.github_api_base).rstrip("/")
         self.token = token if token is not None else self._settings.github_token
         self.timeout = timeout if timeout is not None else self._settings.github_timeout
+        self.max_retries = (
+            max_retries if max_retries is not None else self._settings.github_max_retries
+        )
         # Register the token so it is always redacted from logs.
         register_secret(self.token)
         self._http = httpx.Client(base_url=self.base_url, timeout=self.timeout)
@@ -89,8 +93,9 @@ class GitHubClient:
         accept: str = "application/vnd.github+json",
     ) -> httpx.Response:
         url = path if path.startswith("http") else path.lstrip("/")
+        max_retries = self.max_retries
         last_response: httpx.Response | None = None
-        for attempt in range(1, MAX_RETRIES + 1):
+        for attempt in range(1, max_retries + 1):
             try:
                 resp = self._http.request(
                     method,
@@ -100,31 +105,31 @@ class GitHubClient:
                     headers=self._headers(accept),
                 )
             except httpx.TimeoutException:
-                if attempt < MAX_RETRIES:
+                if attempt < max_retries:
                     backoff = 2.0**attempt
                     logger.warning(
                         "GitHub %s %s timed out (attempt %d/%d); retrying in %.1fs",
                         method,
                         path,
                         attempt,
-                        MAX_RETRIES,
+                        max_retries,
                         backoff,
                     )
                     time.sleep(backoff)
                     continue
                 raise GitHubAPIError(
-                    f"GitHub API request timed out after {MAX_RETRIES} attempts",
+                    f"GitHub API request timed out after {max_retries} attempts",
                     status=None,
                 ) from None
             except httpx.ConnectError as exc:
-                if attempt < MAX_RETRIES:
+                if attempt < max_retries:
                     backoff = 2.0**attempt
                     logger.warning(
                         "GitHub %s %s connection error (attempt %d/%d); retrying in %.1fs",
                         method,
                         path,
                         attempt,
-                        MAX_RETRIES,
+                        max_retries,
                         backoff,
                     )
                     time.sleep(backoff)
@@ -136,7 +141,7 @@ class GitHubClient:
             last_response = resp
             if resp.status_code in RETRYABLE_STATUS:
                 retry_after = float(resp.headers.get("Retry-After", "1") or 1)
-                if attempt < MAX_RETRIES:
+                if attempt < max_retries:
                     logger.warning(
                         "GitHub %s %s -> %s (rate-limited); sleeping %.1fs",
                         method,
