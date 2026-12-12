@@ -40,7 +40,11 @@ from app.logguard.detection.discrepancy.models import (
     WindowObservation,
 )
 from app.logguard.detection.discrepancy.router import build_router
-from app.logguard.detection.discrepancy.state import DiscrepancyTracker, EvaluationResult
+from app.logguard.detection.discrepancy.state import (
+    DiscrepancyTracker,
+    EvaluationResult,
+    RetentionPolicy,
+)
 from app.logguard.detection.discrepancy.thresholds import DiscrepancyThresholds
 
 __all__ = [
@@ -52,6 +56,7 @@ __all__ = [
     "DiscrepancyTracker",
     "EvaluationResult",
     "PipelineDefinition",
+    "RetentionPolicy",
     "SourceSeriesAnalysis",
     "TransitionResult",
     "WindowAnalysis",

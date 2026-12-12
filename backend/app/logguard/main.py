@@ -25,7 +25,10 @@ from fastapi.exceptions import RequestValidationError
 from app.logguard.api import collectors, dashboard, health, incidents, pipelines, simulations, telemetry
 from app.logguard.api.errors import envelope_handler, http_exception_handler, unhandled_exception_handler
 from app.logguard.detection.discrepancy.router import build_router as build_discrepancy_router
-from app.logguard.detection.pipeline_discrepancies import discrepancy_provider
+from app.logguard.detection.pipeline_discrepancies import (
+    discrepancy_provider,
+    warm_trackers,
+)
 from app.logguard.storage.database import (
     get_default_engine,
     get_default_session_factory,
@@ -67,6 +70,16 @@ def init_logguard_db(engine=None) -> None:
         factory = make_session_factory(eng)
     with session_scope(factory) as session:
         StorageRepository(session).ensure_default_pipeline()
+        # CP-16.2: rebuild persisted discrepancy trackers, so the read-only
+        # API answers with stored windows and open incidents after a restart.
+        try:
+            warm_trackers(session)
+        except Exception:
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "Could not restore pipeline discrepancy state", exc_info=True
+            )
 
 
 def create_app() -> FastAPI:

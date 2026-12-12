@@ -310,3 +310,53 @@ each frozen evidence item's `metrics`, so duplicates can still be found in the
 database after a restart. Recovery evidence itself stays out of the frozen
 `detection_evidence` table (no faithful type exists); recovery is visible as
 the incident `status` change.
+
+---
+
+## 11. Persistent state (CP-16.2)
+
+Section 5.3 is now implemented. CP-15 state survives a restart, and the
+in-memory history is bounded by configuration.
+
+**Tables (Alembic revision `b3e8c1a5d7f2`, new tables only):**
+
+* `pipeline_discrepancy_windows` — one merged sample per
+  `(pipeline_id, source_id, window_start)`; `UNIQUE` on those three columns.
+  A duplicate or retried batch updates the row with per-key max counts, so it
+  can never create a second window or lower a counter.
+* `pipeline_discrepancy_incidents` — one row per `dedup_key` (state, priority,
+  counters, recovery status, `revision`) plus `incident_row_id`, the frozen
+  `incidents` row that displays it. Open rows are never deleted by retention.
+
+**Lifecycle:** on first use a pipeline tracker is hydrated from the two tables
+and its analyses are recomputed, so `GET /pipeline-discrepancies` answers with
+stored windows right after a restart (`warm_trackers` runs in
+`init_logguard_db`). Recovery counters resume, `detected_at` and the incident
+id stay the same, and a recovery in progress continues instead of restarting.
+
+**Transactions:** each ingestion writes inside a savepoint. A store failure
+rolls back only CP-15 writes, never the telemetry batch, and drops the tracker
+so the next batch rehydrates from the last committed state.
+
+**Retention (settings, additive env vars):**
+
+| Setting | Default | Effect |
+|---|---|---|
+| `DISCREPANCY_MAX_WINDOWS_PER_SOURCE` | 2880 | Hard cap per (pipeline, source); oldest windows are deleted |
+| `DISCREPANCY_WINDOW_RETENTION_HOURS` | 48 | Age rule relative to the newest window of the source |
+| `DISCREPANCY_STATE_RETENTION_DAYS` | 30 | Closed incident state older than this is deleted; open rows are always kept |
+
+Retention runs after each evaluation. The age rule is skipped for a source
+with an open incident, so a cleanup can never hide an unresolved discrepancy.
+
+**Concurrency:** one tracker per pipeline, guarded by a per-tracker lock, and
+a global lock for the tracker registry. The unique window constraint plus the
+open-incident lookup keep concurrent ingestion from creating duplicate
+incidents. SQLite serializes writers; a multi-worker deployment is not
+supported without switching to a server database.
+
+**Remaining limitations:** several application workers are not coordinated
+(the `dedup_key` primary key and the window unique constraint still prevent
+duplicate rows, but a worker can see another worker's change only after a
+reload). Recovery evidence stays out of the frozen evidence table. Tracker
+history is pruned per ingestion, not by a background job.
