@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 
@@ -43,3 +44,21 @@ async def http_exception_handler(_request: Request, exc: HTTPException) -> JSONR
 
 async def unhandled_exception_handler(_request: Request, _exc: Exception) -> JSONResponse:
     return envelope_handler(500, "Internal server error")
+
+
+async def validation_exception_handler(
+    _request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    """Map FastAPI/Pydantic validation failures to the 400 envelope (matrix §4)."""
+    errors = exc.errors()
+    if errors:
+        first = errors[0]
+        loc_parts = [str(p) for p in first.get("loc", ()) if p not in ("body", "query", "path")]
+        loc = ".".join(loc_parts)
+        detail = (
+            f"Invalid {loc}: {first.get('msg', 'validation error')}" if loc
+            else first.get("msg", "Validation error")
+        )
+    else:
+        detail = "Validation error"
+    return envelope_handler(400, detail)

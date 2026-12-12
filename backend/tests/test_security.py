@@ -82,20 +82,20 @@ def client_no_auth(app_no_auth: FastAPI) -> TestClient:
 
 class TestAuthentication:
     def test_missing_key_returns_401(self, client_with_auth: TestClient) -> None:
-        """POST /analysis/start without X-API-Key returns 403 (auto_error=True)."""
+        """POST /analysis/start without X-API-KEY returns 401 (frozen contract A14)."""
         resp = client_with_auth.post(
             "/analysis/start",
             json={"owner": "testorg", "name": "testrepo"},
         )
-        assert resp.status_code == 403
-        assert "Not authenticated" in resp.json()["detail"]
+        assert resp.status_code == 401
+        assert "Missing X-API-KEY header" in resp.json()["detail"]
 
     def test_invalid_key_returns_403(self, client_with_auth: TestClient) -> None:
         """POST /analysis/start with wrong key returns 403."""
         resp = client_with_auth.post(
             "/analysis/start",
             json={"owner": "testorg", "name": "testrepo"},
-            headers={"X-API-Key": "wrong-key"},
+            headers={"X-API-KEY": "wrong-key"},
         )
         assert resp.status_code == 403
         assert "Invalid" in resp.json()["detail"]
@@ -105,27 +105,27 @@ class TestAuthentication:
         resp = client_with_auth.post(
             "/analysis/start",
             json={"owner": "testorg", "name": "testrepo"},
-            headers={"X-API-Key": "test-secret-key"},
+            headers={"X-API-KEY": "test-secret-key"},
         )
         # Should not be 401/403; may be 202 or 422/500 depending on repo.
         assert resp.status_code not in (401, 403)
 
     def test_reports_endpoint_requires_auth(self, client_with_auth: TestClient) -> None:
-        """GET /reports requires a valid API key (403 when missing)."""
+        """GET /reports requires a valid API key (401 when missing)."""
         resp = client_with_auth.get("/reports")
-        assert resp.status_code == 403
+        assert resp.status_code == 401
 
-        resp = client_with_auth.get("/reports", headers={"X-API-Key": "test-secret-key"})
+        resp = client_with_auth.get("/reports", headers={"X-API-KEY": "test-secret-key"})
         assert resp.status_code == 200
 
     def test_github_endpoint_requires_auth(self, client_with_auth: TestClient) -> None:
-        """GET /github/repository requires a valid API key (403 when missing)."""
+        """GET /github/repository requires a valid API key (401 when missing)."""
         resp = client_with_auth.get("/github/repository?owner=test&name=test")
-        assert resp.status_code == 403
+        assert resp.status_code == 401
 
         resp = client_with_auth.get(
             "/github/repository?owner=test&name=test",
-            headers={"X-API-Key": "test-secret-key"},
+            headers={"X-API-KEY": "test-secret-key"},
         )
         assert resp.status_code in (
             200,
@@ -146,7 +146,7 @@ class TestAuthentication:
             "/analysis/start",
             json={"owner": "testorg", "name": "testrepo"},
         )
-        # With auto_error=True, APIKeyHeader always raises 403
+        # In no-auth mode require_auth short-circuits before checking the header.
         assert resp.status_code == 202
 
 
