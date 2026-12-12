@@ -101,7 +101,13 @@ def _gitshield_fallbacks() -> dict:
         "api_auth_key": pick("API_AUTH_KEY", "GITSHIELD_API_AUTH_KEY"),
         "groq_api_key": pick("GROQ_API_KEY", "GITSHIELD_GROQ_API_KEY"),
         "groq_model": pick("GROQ_MODEL", "GITSHIELD_GROQ_MODEL"),
-        "database_url": pick("DATABASE_URL", "GITSHIELD_DATABASE_PATH"),
+        # LOGGUARD_DATABASE_URL (a full URL) wins, then DATABASE_URL, then
+        # GITSHIELD_DATABASE_PATH (a path we derive logguard.db from below).
+        "database_url": (
+            os.environ.get("LOGGUARD_DATABASE_URL", "")
+            or os.environ.get("DATABASE_URL", "")
+            or os.environ.get("GITSHIELD_DATABASE_PATH", "")
+        ),
     }
 
 
@@ -122,11 +128,23 @@ def get_settings() -> Settings:
         s.groq_model = fb["groq_model"]
     if not s.database_url:
         # Default: logguard.db next to the GitShield database (data/ dir).
-        if fb["database_url"] and "gitshield.db" in fb["database_url"]:
+        if fb["database_url"]:
             from pathlib import Path
 
-            parent = Path(fb["database_url"]).parent
-            s.database_url = f"sqlite:///{parent / 'logguard.db'}"
+            # fb["database_url"] may be a full URL (DATABASE_URL/LOGGUARD_DATABASE_URL)
+            # or a plain path (GITSHIELD_DATABASE_PATH).
+            # Convert plain paths to SQLAlchemy URLs.
+            db_path = fb["database_url"]
+            if db_path.startswith(("sqlite:///", "sqlite://", "postgresql://", "mysql://")):
+                # Already a full URL
+                s.database_url = db_path
+            elif "gitshield.db" in db_path:
+                # GITSHIELD_DATABASE_PATH points at gitshield.db; place logguard.db beside it
+                parent = Path(db_path).parent
+                s.database_url = f"sqlite:///{parent / 'logguard.db'}"
+            else:
+                # Explicit path (e.g., test fixture) - convert to URL
+                s.database_url = f"sqlite:///{db_path}"
         else:
             s.database_url = "sqlite:///./logguard.db"
     return s
