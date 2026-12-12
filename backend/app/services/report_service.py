@@ -83,6 +83,9 @@ def _finding_from_dict(item: dict[str, Any]) -> Finding | None:
         suggested_fix=str(item.get("suggested_fix") or "")[:2000],
         confidence=conf,
         detection_source=src,
+        verification_status=str(item.get("verification_status") or "uncertain"),
+        verification_confidence=float(item.get("verification_confidence", 0.5)),
+        verification_reasoning=str(item.get("verification_reasoning") or ""),
         extra=dict(item.get("extra") or {}),
     )
 
@@ -293,6 +296,9 @@ def render_markdown(report: Report, out_dir: str) -> str:
                 f"- **Location:** `{loc}`",
                 f"- **Category:** {f.category.value}  ",
                 f"- **Detected by:** {f.detection_source.value} (confidence {f.confidence:.2f})",
+                f"- **Verification:** `{f.verification_status}` "
+                f"(confidence {f.verification_confidence:.2f})"
+                + (f" — {f.verification_reasoning}" if f.verification_reasoning else ""),
             ]
             if f.description:
                 lines += ["", f.description]
