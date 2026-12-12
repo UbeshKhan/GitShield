@@ -89,5 +89,10 @@ def test_e2e_telemetry_ingest_triggers_detection(client):
     )
     assert resp.status_code == 201
     incidents = client.get("/api/v1/incidents").json()
-    assert len(incidents) == 1
-    assert incidents[0]["priority"] == "critical"
+    # CP-16 integration: the frozen engine and CP-15's pipeline discrepancy
+    # detector each own one incident for the same lossy batch. The frozen
+    # response contract is unchanged; only the number of incidents grew.
+    assert len(incidents) == 2
+    assert "critical" in [item["priority"] for item in incidents]
+    details = [client.get(f"/api/v1/incidents/{item['id']}").json() for item in incidents]
+    assert any("collection_loss" in [ev["type"] for ev in detail["evidence"]] for detail in details)

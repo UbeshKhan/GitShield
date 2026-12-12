@@ -108,7 +108,8 @@ Recommended: pass the batch that opened the window. Making
 
 ## 5. Integration steps (exact)
 
-Not done here, because these files are shared with CP-14.
+Done on branch `feat/logguard-cp14-cp15-integration` (CP-16); section 10
+records what was wired. The text below stays as the reference contract.
 
 ### 5.1 Router mounting **[integration]** — `backend/app/logguard/main.py`
 ```python
@@ -255,3 +256,44 @@ No data migration, config change or shared file is involved, so no other step is
 needed. If 5.2/5.3 were integrated, remove the feed call and drop the two new
 tables in a separate migration; existing incidents created by CP-15 remain
 readable because they use the frozen schema.
+
+---
+
+## 10. Integration status (CP-16)
+
+Branch `feat/logguard-cp14-cp15-integration` (worktree
+`C:/Projects/GitShield-integration`), based on CP-14 `d41d04f` with CP-15
+`f027abd` cherry-picked.
+
+Done:
+
+* **Ingestion feed** (`api/telemetry.py`): after the frozen `detect(...)` call
+  and after CP-14's `evaluate_source_disappearance(...)`, each in its own
+  `try/except`, so one detector failing never drops a batch.
+* **Host glue** (`detection/pipeline_discrepancies.py`): one
+  `DiscrepancyTracker` per pipeline, fed with
+  `window_observation_from_batch`, persisting incidents through
+  `StorageRepository.save_incident` with `batch_id` = the ingested batch and
+  `created_by` = `system:pipeline-discrepancy`.
+* **Recovery**: `update.recovered_incidents` sets the stored incident row to
+  `closed`. Priorities escalate on `update.updated_incidents`; rows are never
+  duplicated or downgraded.
+* **API** (`main.py`): the read-only CP-15 router is mounted under `/api/v1`.
+* **Dashboard** (`pages/LogSecurity.jsx`, `services/api.ts`): CP-15 panel next
+  to CP-14's missing-sources section, with loading, empty and error states.
+
+Persistence is deferred: tracker state is in memory, per process. Two
+consequences, both accepted for this integration:
+
+1. After a restart the tracker is empty. A discrepancy that is still active
+   opens a **new** incident; the previous open row is not updated and stays
+   open until someone closes it.
+2. Tracker history grows with every window per source. There is no pruning
+   yet, so a long-running process needs the persisted store (section 5.3) or a
+   retention job.
+
+Deduplication is per process and per `dedup_key`; the `dedup_key` is stored in
+each frozen evidence item's `metrics`, so duplicates can still be found in the
+database after a restart. Recovery evidence itself stays out of the frozen
+`detection_evidence` table (no faithful type exists); recovery is visible as
+the incident `status` change.

@@ -7,12 +7,14 @@ import PipelineHealth from '../components/PipelineHealth'
 import SimulatorPanel from '../components/SimulatorPanel'
 import { Disconnected } from '../components/StateViews'
 import MissingSourcesSection from '../components/MissingSourcesSection'
+import PipelineDiscrepancyPanel from '../discrepancy/PipelineDiscrepancyPanel'
 import {
   getCollectors,
   getDashboardSummary,
   getIncident,
   getIncidents,
   getPipelines,
+  getPipelineDiscrepancies,
   getPipelineHealth,
 } from '../services/api'
 import { useRequest } from '../services/useRequest'
@@ -37,6 +39,7 @@ export default function LogSecurityPage() {
   const pipelines = useRequest(getPipelines, [])
   const incidents = useRequest(getIncidents, [])
   const collectors = useRequest(getCollectors, [])
+  const discrepancies = useRequest(getPipelineDiscrepancies, [])
 
   const pipelineId = pipelines.data?.[0]?.id
   const health = useRequest(
@@ -61,7 +64,12 @@ export default function LogSecurityPage() {
     () => [summary, health, incidents].some((s) => s.disconnected),
     [summary, health, incidents],
   )
-  const anyError = summary.error || health.error || incidents.error || collectors.error
+  const anyError =
+    summary.error ||
+    health.error ||
+    incidents.error ||
+    collectors.error ||
+    discrepancies.error
 
   // After a simulator run, refresh the read sections so the new batch and
   // any incidents it produced appear without a manual reload.
@@ -70,6 +78,7 @@ export default function LogSecurityPage() {
     health.refetch()
     incidents.refetch()
     collectors.refetch()
+    discrepancies.refetch()
   }
 
   return (
@@ -133,6 +142,21 @@ export default function LogSecurityPage() {
           ) : health.data ? (
             <PipelineHealth health={health.data} detail={detail.data} />
           ) : null}
+
+          {/* CP-15 pipeline discrepancies (latest window per source) */}
+          {discrepancies.loading ? (
+            <p className="text-sm text-slate-500">Loading pipeline discrepancies…</p>
+          ) : discrepancies.error ? (
+            <div>
+              <Disconnected onRetry={discrepancies.refetch} />
+              <p className="mt-1 text-xs text-red-600">{discrepancies.error}</p>
+            </div>
+          ) : (
+            <PipelineDiscrepancyPanel
+              views={discrepancies.data ?? []}
+              onRefresh={discrepancies.refetch}
+            />
+          )}
 
           {/* Incidents */}
           {incidents.loading ? (

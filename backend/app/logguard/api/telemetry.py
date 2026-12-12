@@ -9,6 +9,7 @@ Frozen behavior (matrix §4.2 row 1, A11/A12/A13/A14):
 """
 from __future__ import annotations
 
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, Request
@@ -18,11 +19,15 @@ from app.logguard.api.dependencies import get_db, rate_limit, require_api_key
 from app.logguard.api.dto import BatchAcceptedDTO, iso_ms
 from app.logguard.api.errors import api_error
 from app.logguard.config import get_settings
+from app.logguard.detection.disappearance import evaluate_source_disappearance
 from app.logguard.detection.engine import detect
+from app.logguard.detection.pipeline_discrepancies import track_batch
 from app.logguard.detection.thresholds import DetectionThresholds
 from app.logguard.ingestion.ingestion import DuplicateBatchError, IngestionService
 from app.logguard.ingestion.normalizer import NormalizationError, normalize_batch
 from app.logguard.storage.repository import StorageRepository
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/telemetry",
@@ -63,13 +68,18 @@ def ingest_batch(
     for incident in result.incidents:
         repo.save_incident(incident)
 
-    # CP-14: run source disappearance and pipeline discrepancy detection across batches.
+    # CP-14: source disappearance detection (own error boundary).
     try:
-        from app.logguard.detection.disappearance import evaluate_source_disappearance
         evaluate_source_disappearance(db, batch, UUID(pipeline.id), thresholds)
     except Exception:
-        import logging
-        logging.getLogger(__name__).warning("Source disappearance evaluation failed", exc_info=True)
+        logger.warning("Source disappearance evaluation failed", exc_info=True)
+
+    # CP-15: pipeline discrepancy detection (own error boundary, runs after
+    # the frozen detector and CP-14; a failure here never drops the batch).
+    try:
+        track_batch(db, batch, UUID(pipeline.id))
+    except Exception:
+        logger.warning("Pipeline discrepancy evaluation failed", exc_info=True)
 
     return BatchAcceptedDTO(
         batch_id=str(batch.batch_id),
