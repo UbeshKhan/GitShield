@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { explainIncident, ApiError, NetworkError } from '../services/api'
 import { SeverityBadge, StatusBadge } from './Badge'
 import SecurityPrioritization from './SecurityPrioritization'
+import RootCauseExplanation from './RootCauseExplanation'
 import { Empty, Section } from './StateViews'
 
 /** Detail view: evidence, root-cause explanation (+ AI trigger), security view. */
@@ -111,6 +112,10 @@ export default function IncidentDetail({ detail, apiKey }) {
 
       <div className="mt-3">
         <SecurityPrioritization detail={detail} />
+      </div>
+
+      <div className="mt-3">
+        <RootCauseExplanation incidentId={detail.id} />
       </div>
     </Section>
   )

@@ -25,6 +25,7 @@ import type {
   IncidentSummary,
   Pipeline,
   PipelineHealth,
+  RootCauseAnalysis,
   SimulationRun,
   SimulationScenarioInput,
 } from '../types'
@@ -103,6 +104,8 @@ export const getPipelineHealth = (pipelineId: string) =>
   request<PipelineHealth>(`/pipelines/${encodeURIComponent(pipelineId)}/health`)
 export const getIncidents = () => request<IncidentSummary[]>('/incidents')
 export const getIncident = (id: string) => request<IncidentDetail>(`/incidents/${encodeURIComponent(id)}`)
+export const getIncidentRootCause = (id: string) =>
+  request<RootCauseAnalysis>(`/incidents/${encodeURIComponent(id)}/root-cause`)
 export const getCollectors = () => request<Collector[]>('/collectors')
 /** CP-15 read-only pipeline discrepancy views (latest window per source). */
 export const getPipelineDiscrepancies = () =>

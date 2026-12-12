@@ -63,6 +63,26 @@ export interface IncidentDetail {
   explanation: Explanation | null
 }
 
+// --- GET /incidents/{id}/root-cause (CP-16 RCA engine) ------------------
+export interface RootCauseAnalysis {
+  id: string
+  incident_id: string
+  category: string
+  confidence: string // "confirmed" | "likely" | "suspected" | "unknown"
+  title: string
+  body: string
+  affected_stages: string[]
+  timeline: Array<{
+    event: string
+    timestamp: string
+    description: string
+  }>
+  recommended_actions: string[]
+  evidence_summary: Record<string, number>
+  source: string // "adaptation_ai" | "ai" | "fallback"
+  created_at: string
+}
+
 // --- GET /collectors (CollectorDTO, matrix A9) --------------------------
 export interface Collector {
   id: string

@@ -79,8 +79,9 @@ export default function Settings() {
         <InfoNote>
           The AI provider is configured on the <strong>backend</strong>, not here. Set it with
           environment variables: <code>AI_PROVIDER</code> (one of <code>mock</code>,{' '}
-          <code>gemini</code>, <code>groq</code>) plus the matching API key
-          (<code>GEMINI_API_KEY</code> / <code>GROQ_API_KEY</code>). See the root{' '}
+          <code>gemini</code>, <code>groq</code>, <code>adaption</code>) plus the matching
+          API key (<code>GEMINI_API_KEY</code> / <code>GROQ_API_KEY</code> /{' '}
+          <code>ADAPTION_API_KEY</code>). See the root{' '}
           <code>.env.example</code>. No keys are shown or editable from this page.
         </InfoNote>
       </Section>
