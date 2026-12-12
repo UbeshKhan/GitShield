@@ -1,0 +1,21 @@
+# Sample controlled source for LogGuard + Vector integration test
+# Format: one JSON object per line (JSONL)
+# Each line represents a log event emitted by a monitored application.
+#
+# Vector's file source reads these lines and the VRL transform
+# packages them into a TelemetryBatch envelope before sending to LogGuard.
+#
+# To simulate a missing-log scenario (detection trigger), delete or
+# drop a subset of events from this file and re-run the ingestion.
+# ----------------------------------------------------------------
+
+{"timestamp":"2026-12-11T12:00:00Z","level":"INFO","message":"request handled","request_id":"req-001","stage":"collector","count":1}
+{"timestamp":"2026-12-11T12:00:01Z","level":"INFO","message":"request handled","request_id":"req-002","stage":"collector","count":1}
+{"timestamp":"2026-12-11T12:00:02Z","level":"INFO","message":"request handled","request_id":"req-003","stage":"collector","count":1}
+{"timestamp":"2026-12-11T12:00:03Z","level":"INFO","message":"request forwarded","request_id":"req-001","stage":"transmitter","count":1}
+{"timestamp":"2026-12-11T12:00:04Z","level":"INFO","message":"request forwarded","request_id":"req-002","stage":"transmitter","count":1}
+{"timestamp":"2026-12-11T12:00:05Z","level":"INFO","message":"request processed","request_id":"req-001","stage":"processor","count":1}
+{"timestamp":"2026-12-11T12:00:06Z","level":"INFO","message":"request stored","request_id":"req-001","stage":"storage","count":1}
+{"timestamp":"2026-12-11T12:00:07Z","level":"WARNING","message":"request dropped","request_id":"req-003","stage":"transmitter","reason":"timeout"}
+{"timestamp":"2026-12-11T12:00:08Z","level":"ERROR","message":"request failed","request_id":"req-004","stage":"processor","reason":"validation_error"}
+{"timestamp":"2026-12-11T12:00:09Z","level":"INFO","message":"request completed","request_id":"req-001","stage":"storage","count":1}

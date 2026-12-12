@@ -7,14 +7,13 @@ ingestion also triggers detection.
 from __future__ import annotations
 
 import pytest
-from fastapi.testclient import TestClient
-
 from app.logguard.api.dependencies import rate_limiter
 from app.logguard.config import get_settings
 from app.logguard.ingestion.scenarios import SCENARIOS
 from app.logguard.main import create_app
 from app.logguard.storage.database import init_db, make_engine, make_session_factory, session_scope
 from app.logguard.storage.repository import StorageRepository
+from fastapi.testclient import TestClient
 
 TEST_KEY = "11111111-2222-4333-8444-555555555555"
 HEADERS = {"X-API-KEY": TEST_KEY}
@@ -89,5 +88,25 @@ def test_e2e_telemetry_ingest_triggers_detection(client):
     )
     assert resp.status_code == 201
     incidents = client.get("/api/v1/incidents").json()
-    assert len(incidents) == 1
-    assert incidents[0]["priority"] == "critical"
+    # CP-16 integration: for one lossy batch exactly two independent detectors
+    # create an incident. CP-14 needs cross-batch history and stays silent here.
+    assert len(incidents) == 2
+    assert [item["priority"] for item in incidents] == ["critical", "critical"]
+
+    # Attribution and evidence type come from the stored rows (the frozen API
+    # does not expose created_by), so the split is deterministic.
+    from app.logguard.storage.models import IncidentRow
+
+    with session_scope(client.app.state.session_factory) as session:
+        rows = session.query(IncidentRow).all()
+        owners = sorted(row.created_by for row in rows)
+        evidence_types = {row.created_by: [ev.type for ev in row.evidence] for row in rows}
+
+    assert owners == ["system:detection-engine", "system:pipeline-discrepancy"]
+    assert "collection_loss" in evidence_types["system:detection-engine"]
+    assert "collection_loss" in evidence_types["system:pipeline-discrepancy"]
+
+    # The frozen response contracts are unchanged.
+    detail = client.get(f"/api/v1/incidents/{incidents[0]['id']}").json()
+    assert set(detail) >= {"id", "pipeline_id", "batch_id", "detected_at", "status", "priority"}
+    assert set(detail["evidence"][0]) == {"id", "type", "description", "metrics", "timestamp"}

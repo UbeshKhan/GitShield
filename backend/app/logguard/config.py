@@ -52,6 +52,37 @@ class Settings(BaseSettings):
     intermittent_min_gaps: int = 3
     intermittent_min_gap_minutes: float = 2.0
 
+    # Pipeline discrepancy persistence and retention (CP-16.2; additive —
+    # new env vars, every frozen field above is unchanged).
+    #: Windows kept per (pipeline, source); older windows are deleted.
+    discrepancy_max_windows_per_source: int = 2880
+    #: Windows older than this (relative to the newest window) are deleted.
+    #: Open discrepancies keep their windows: the age rule is skipped.
+    discrepancy_window_retention_hours: float = 48.0
+    #: Closed discrepancy state rows older than this are deleted.
+    discrepancy_state_retention_days: float = 30.0
+
+    # Cross-process write coordination (CP-16.3; additive).
+    #: Seconds a worker waits for the pipeline write lock before giving up on
+    #: the discrepancy work for that batch (the telemetry batch is kept).
+    discrepancy_state_sync_timeout_seconds: float = 5.0
+    #: Attempts for the serialized CP-15 transaction (lock contention retries).
+    discrepancy_state_max_attempts: int = 3
+    #: Base delay between attempts, in seconds (linear backoff).
+    discrepancy_state_retry_delay_seconds: float = 0.05
+
+    # Durable discrepancy processing jobs (CP-16.3.1; additive).
+    #: Max processing attempts before a job is marked terminally failed.
+    discrepancy_job_max_attempts: int = 5
+    #: Seconds a claimed job lease is held before another worker may reclaim it.
+    discrepancy_job_lease_seconds: float = 30.0
+    #: Base retry delay in seconds (exponential backoff, capped).
+    discrepancy_job_retry_delay_seconds: float = 1.0
+    #: Maximum retry delay in seconds.
+    discrepancy_job_retry_max_delay_seconds: float = 60.0
+    #: Max jobs drained per inline drain pass (bounded; 0 disables inline drain).
+    discrepancy_job_drain_limit: int = 20
+
     # Storage (Alembic is the only migration path, matrix A2).
     database_url: str = ""
 
