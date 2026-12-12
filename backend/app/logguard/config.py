@@ -62,6 +62,15 @@ class Settings(BaseSettings):
     #: Closed discrepancy state rows older than this are deleted.
     discrepancy_state_retention_days: float = 30.0
 
+    # Cross-process write coordination (CP-16.3; additive).
+    #: Seconds a worker waits for the pipeline write lock before giving up on
+    #: the discrepancy work for that batch (the telemetry batch is kept).
+    discrepancy_state_sync_timeout_seconds: float = 5.0
+    #: Attempts for the serialized CP-15 transaction (lock contention retries).
+    discrepancy_state_max_attempts: int = 3
+    #: Base delay between attempts, in seconds (linear backoff).
+    discrepancy_state_retry_delay_seconds: float = 0.05
+
     # Storage (Alembic is the only migration path, matrix A2).
     database_url: str = ""
 

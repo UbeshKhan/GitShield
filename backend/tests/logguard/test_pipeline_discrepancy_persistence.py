@@ -216,7 +216,11 @@ def test_restarted_process_serves_stored_windows_before_new_traffic(app_client):
     _post(app_client, T0, CLEAN)
     _post(app_client, T0 + timedelta(minutes=1), LOSSY)
     _restart()
-    assert app_client.get("/api/v1/pipeline-discrepancies").json() == []
+
+    # CP-16.3: a worker with no in-memory state still answers from the durable
+    # state, because another worker may have ingested the newest batches.
+    views = app_client.get("/api/v1/pipeline-discrepancies").json()
+    assert len(views) == 1 and views[0]["state"] == "confirmed"
 
     factory = app_client.app.state.session_factory
     with session_scope(factory) as session:
@@ -225,7 +229,7 @@ def test_restarted_process_serves_stored_windows_before_new_traffic(app_client):
     views = app_client.get("/api/v1/pipeline-discrepancies").json()
     assert len(views) == 1
     assert views[0]["source_id"] == "app-1"
-    assert views[0]["state"] == "confirmed"
+    assert views[0]["state"] == "confirmed"  # warm start is idempotent
 
     incidents = app_client.get("/api/v1/pipeline-discrepancies/incidents").json()
     assert len(incidents) == 1 and incidents[0]["status"] == "open"
