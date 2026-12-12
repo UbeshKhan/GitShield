@@ -74,3 +74,15 @@ reports/*
 
 # Docker
 docker/
+
+# Local backups
+/backup/
+
+# Scratch and experimental workspaces
+/scratch/
+/logguard-experiment/
+
+# Local logs and debug outputs
+/api_output.txt
+/backend/debug_js.py
+/backend/test_import_check.py
