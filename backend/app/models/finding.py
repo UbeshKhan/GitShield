@@ -78,6 +78,10 @@ class Finding(BaseModel):
     suggested_fix: str | None = None
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
     detection_source: DetectionSource = DetectionSource.SCANNER
+    #: Verification verdict and metadata
+    verification_status: str = "uncertain"
+    verification_confidence: float = 0.5
+    verification_reasoning: str = ""
     extra: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("file_path")
