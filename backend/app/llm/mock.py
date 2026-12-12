@@ -163,6 +163,23 @@ def _report(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _verify_findings(payload: dict[str, Any]) -> dict[str, Any]:
+    findings = payload.get("findings") or []
+    verifications = []
+    for f in findings:
+        fid = str(f.get("id", ""))
+        verifications.append(
+            {
+                "finding_id": fid,
+                "status": "likely",
+                "confidence": 0.8,
+                "reasoning": "Verified by offline mock heuristic",
+                "evidence_found": str(f.get("evidence") or ""),
+            }
+        )
+    return {"verifications": verifications}
+
+
 _HANDLERS: dict[str, Any] = {
     "plan": _plan,
     "bug_detection": _bug_detection,
@@ -170,4 +187,5 @@ _HANDLERS: dict[str, Any] = {
     "code_quality": _code_quality,
     "dependency_analysis": _dependency_analysis,
     "report": _report,
+    "verify_findings": _verify_findings,
 }

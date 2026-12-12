@@ -7,6 +7,7 @@ the ``x-goog-api-key`` header and is never logged.
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -56,7 +57,10 @@ class GeminiProvider(LLMProvider):
         if resp.status_code >= 400:
             raise LLMError(f"gemini API error {resp.status_code}: {resp.text[:300]}")
 
-        payload = resp.json()
+        try:
+            payload = resp.json()
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise LLMError(f"gemini returned malformed JSON: {exc}") from exc
         text = _extract_text(payload)
         if not text:
             raise LLMError("gemini returned an empty response")
