@@ -8,13 +8,17 @@ file, which is fine for the intended lightweight deployment.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sqlite3
 import threading
+import time
 from datetime import UTC, datetime
 from typing import Any
 
 from ..config import Settings, get_settings
+
+logger = logging.getLogger(__name__)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS analysis_runs (
@@ -68,19 +72,55 @@ class Database:
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL;")
+        self._conn.execute("PRAGMA busy_timeout = 30000")  # 30 seconds
         self._conn.executescript(_SCHEMA)
         self._conn.commit()
 
     # -- helpers ---------------------------------------------------------- #
+    _DB_LOCK_RETRIES = 5
+    _DB_LOCK_SLEEP = 0.1  # seconds
+
     def _exec(self, sql: str, params: tuple[Any, ...] = ()) -> sqlite3.Cursor:
-        with self._lock:
-            cur = self._conn.execute(sql, params)
-            self._conn.commit()
-            return cur
+        for attempt in range(self._DB_LOCK_RETRIES):
+            try:
+                with self._lock:
+                    cur = self._conn.execute(sql, params)
+                    self._conn.commit()
+                    return cur
+            except sqlite3.OperationalError as exc:
+                if "locked" in str(exc).lower() and attempt < self._DB_LOCK_RETRIES - 1:
+                    sleep_s = self._DB_LOCK_SLEEP * (attempt + 1)
+                    logger.warning(
+                        "Database locked (attempt %d/%d); retrying in %.2fs",
+                        attempt + 1,
+                        self._DB_LOCK_RETRIES,
+                        sleep_s,
+                    )
+                    time.sleep(sleep_s)
+                    continue
+                raise
+        # Unreachable; the loop either returns or raises.
+        raise RuntimeError("unreachable: _exec lock-retry loop exited")
 
     def _query(self, sql: str, params: tuple[Any, ...] = ()) -> list[sqlite3.Row]:
-        with self._lock:
-            return self._conn.execute(sql, params).fetchall()
+        """Execute a read query with lock-retry behavior."""
+        for attempt in range(self._DB_LOCK_RETRIES):
+            try:
+                with self._lock:
+                    return self._conn.execute(sql, params).fetchall()
+            except sqlite3.OperationalError as exc:
+                if "locked" in str(exc).lower() and attempt < self._DB_LOCK_RETRIES - 1:
+                    sleep_s = self._DB_LOCK_SLEEP * (attempt + 1)
+                    logger.warning(
+                        "Database locked during query (attempt %d/%d); retrying in %.2fs",
+                        attempt + 1,
+                        self._DB_LOCK_RETRIES,
+                        sleep_s,
+                    )
+                    time.sleep(sleep_s)
+                    continue
+                raise
+        raise RuntimeError("unreachable: _query lock-retry loop exited")
 
     def close(self) -> None:
         self._conn.close()
