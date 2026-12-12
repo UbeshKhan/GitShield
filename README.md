@@ -9,8 +9,12 @@ pluggable LLM providers) so that findings are reproducible and clearly attribute
 to either a scanner or an AI.
 
 > [!NOTE]
-> The backend is the focus of this repository. A `frontend/` placeholder is
-> provided for a future web UI.
+> GitShield is **one product** with two integrated security capabilities:
+> **code security analysis** and **log security (LogGuard)**. The `frontend/`
+> directory is a placeholder; the working web UI lives in
+> [`Testing Frontend/`](Testing Frontend/), which exposes the **Log Security**
+> feature (pipeline health, incidents, security prioritization, and the
+> scenario simulator).
 
 ---
 
@@ -29,6 +33,12 @@ to either a scanner or an AI.
   actionable recommendations, persisted to SQLite and served through an API.
 - **Mock mode** – the whole pipeline runs end-to-end with zero API keys, making
   it ideal for development on modest hardware.
+- **Log security (LogGuard)** – ingest, normalize, and persist log pipeline
+  telemetry; detect missing-log / disappearance incidents and pipeline
+  discrepancies; rank incidents by pipeline-stage criticality; explain root
+  causes with AI; and run canonical simulator scenarios. Shipped as a
+  first-class feature under `backend/app/logguard` with its own mounted
+  `/api/v1` LogGuard API surface.
 
 ---
 
@@ -56,7 +66,38 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full picture.
 
 ---
 
-## Technology stack
+## Log Security (LogGuard)
+
+GitShield ships a **LogGuard** feature for log-integrity security. It is a
+first-class capability inside GitShield — not a separate product:
+
+- **Ingestion** – a frozen `TelemetryBatch` envelope (ingest, pipeline,
+  stage_counts, events) is normalized and persisted.
+- **Detection** – a frozen engine detects missing-log / disappearance
+  incidents and cross-stage pipeline discrepancies (simulator + live batches).
+- **Security prioritization** – incidents are ranked by pipeline-stage
+  criticality (unexplained permanent loss at core storage/transmission stages
+  is the highest-impact case).
+- **AI explanation** – root-cause explanations grounded in the incident's
+  evidence (Groq provider, deterministic fallback).
+- **Simulator** – canonical scenarios (normal baseline + loss/discrepancy
+  cases) with deterministic, batch-scoped UUID5 event IDs.
+- **Collector layer** – Vector collects/transforms log sources and forwards
+  properly-formed batches (see [`deployment/vector`](deployment/vector/)).
+
+LogGuard code lives in `backend/app/logguard` (mounted under the same FastAPI
+app; routers under `/api/v1`), tests in `backend/tests/logguard`, the UI in
+[`Testing Frontend/src/features/log-security`](Testing Frontend/src/features/log-security/),
+and its full documentation in
+[`docs/logguard/`](docs/logguard/).
+
+> [!TIP]
+> Vector runtime validation requires the Docker daemon; the deployment files
+> are committed and config-valid but container runtime is not asserted without
+> a live daemon.
+
+---
+
 
 | Concern            | Choice                                             |
 | ------------------ | --------------------------------------------------- |
@@ -104,6 +145,10 @@ The most important knob:
 # mock (default, no keys needed) | gemini | groq
 AI_PROVIDER=mock
 ```
+
+API_AUTH_KEY: API key required for write/sensitive endpoints. When empty, authentication is disabled and all endpoints are open. Set this in `.env` to enable API key protection.
+
+REPORTS_DIR: Path to the directory where analysis reports are stored. Defaults to `reports`. Set this in `.env` if you want a custom location.
 
 > [!WARNING]
 > Never commit `.env`. Tokens are kept out of logs and API responses by design,
@@ -167,7 +212,17 @@ pytest backend/tests --cov
 ```
 
 The test suite is fully hermetic – it requires **no** GitHub credentials and
-**no** LLM API keys.
+**no** LLM API keys. This includes the consolidated LogGuard suite
+(`backend/tests/logguard`, ~150 tests + Vector envelope tests).
+
+### Frontend tests
+
+```bash
+cd "Testing Frontend"
+npm install
+npm test            # Vitest + Testing Library (Log Security feature, 26 tests)
+npm run build       # production build
+```
 
 ---
 
@@ -185,11 +240,19 @@ GitShield/
 ├── Dockerfile
 ├── docker-compose.yml
 ├── backend/
-│   ├── app/            # the FastAPI application
-│   └── tests/          # hermetic test suite
-├── frontend/           # (placeholder) future web UI
-├── docs/               # architecture, API, setup, contributing
-└── reports/            # generated report output
+│   ├── app/
+│   │   ├── ...           # GitShield core (code analysis) app
+│   │   └── logguard/    # LogGuard feature (ingestion, detection, incidents, AI)
+│   └── tests/
+│       ├── ...           # GitShield core tests
+│       └── logguard/    # LogGuard tests
+├── frontend/             # (placeholder)
+├── Testing Frontend/     # working web UI (React) incl. Log Security feature
+├── deployment/vector/   # Vector collector deployment (docker-compose, config, logs)
+├── docs/
+│   ├── ...              # architecture, API, setup, contributing
+│   └── logguard/        # LogGuard blueprints, contracts, detection spec, etc.
+└── reports/             # generated report output
 ```
 
 ---

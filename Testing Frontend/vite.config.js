@@ -10,4 +10,10 @@ export default defineConfig({
   server: {
     port: 5173,
   },
+  // Unit tests (vitest) for the LogGuard feature port.
+  test: {
+    environment: 'jsdom',
+    setupFiles: ['./src/test/setup.js'],
+    include: ['src/**/*.test.{js,jsx,ts,tsx}'],
+  },
 })

@@ -1,0 +1,97 @@
+# Docker Compose for the GitShield + Vector log-telemetry pipeline
+# (LogGuard is a first-class GitShield feature; the backend service is the
+# unified GitShield app, which serves the frozen /api/v1 LogGuard endpoints.)
+#
+# Usage:
+#   1. Copy .env.example to .env and fill in required values:
+#      - API_AUTH_KEY: LogGuard write API key (UUIDv4). The Vector sink
+#        sends it as X-API-KEY; LogGuard write endpoints reject requests
+#        without it (401/403 per the frozen contract).
+#      - GROQ_API_KEY: Groq AI key (optional; deterministic fallback used)
+#   2. Start services:
+#      docker compose -f deployment/vector/docker-compose.yml up -d
+#   3. Stream logs into the monitored file (append to the live volume file):
+#      docker compose -f deployment/vector/docker-compose.yml exec gitshield-backend \
+#        sh -c "echo '{\"timestamp\":\"2026-12-11T12:00:00Z\",\"level\":\"INFO\",\"message\":\"test\"}' >> /var/log/logguard/app.log"
+#      (The sample ./app.log is bind-mounted read-only at
+#       /var/log/logguard-sample/app.log; Vector tails both paths.)
+#   4. Monitor Vector metrics:
+#      curl http://localhost:9598/metrics
+#   5. Check Vector health:
+#      curl http://localhost:8686/health
+#
+# Services:
+#   - gitshield-backend: the unified GitShield app (FastAPI, port 8000)
+#     serving both the code-analysis API (/github, /analysis, /reports,
+#     /health, /meta) and the frozen LogGuard API (/api/v1/*).
+#   - vector: Timber.io Vector collector (official image, ports 8686 API,
+#     9598 Prometheus). Parses JSONL log files, batches events, and posts
+#     the frozen TelemetryBatch envelope to /api/v1/telemetry/batches.
+
+services:
+  gitshield-backend:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    container_name: gitshield-backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      # LogGuard write key (X-API-KEY for /api/v1 POST endpoints + Vector sink)
+      - API_AUTH_KEY=${API_AUTH_KEY:-11111111-2222-4333-8444-555555555555}
+      # LogGuard AI explainer (falls back deterministically when unset)
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      # LogGuard storage: its own file next to the main DB (SQLAlchemy layer)
+      - DATABASE_URL=sqlite:////data/logguard.db
+    volumes:
+      - gitshield-data:/app/data
+      - gitshield-reports:/app/reports
+      - logguard-data:/data
+      - logguard-logs:/var/log/logguard
+    networks:
+      - logguard-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  vector:
+    image: timberio/vector:0.38.0-alpine
+    container_name: gitshield-vector
+    restart: unless-stopped
+    depends_on:
+      gitshield-backend:
+        condition: service_healthy
+    ports:
+      - "8686:8686"   # Vector GraphQL/HTTP API
+      - "9598:9598"   # Vector Prometheus Exporter
+    environment:
+      # The sink header ${LOGGUARD_API_KEY} resolves from this container env.
+      - LOGGUARD_API_KEY=${API_AUTH_KEY:-11111111-2222-4333-8444-555555555555}
+      - VECTOR_LOG=info
+    volumes:
+      - ./vector.toml:/etc/vector/vector.toml:ro
+      - logguard-logs:/var/log/logguard:ro
+      # Documented sample application log (JSONL), mounted read-only at its
+      # own path so it never shadows the live volume file. The file source
+      # includes both paths (see vector.toml). Vector checkpoints persist in
+      # the vector-data volume so restarts resume instead of replaying.
+      - ./app.log:/var/log/logguard-sample/app.log:ro
+      - vector-data:/var/lib/vector
+    networks:
+      - logguard-net
+    command: ["--config", "/etc/vector/vector.toml"]
+
+volumes:
+  gitshield-data:
+  gitshield-reports:
+  logguard-data:
+  logguard-logs:
+  vector-data:
+
+networks:
+  logguard-net:
+    driver: bridge

@@ -15,3 +15,9 @@ ruamel.yaml==0.18.6
 
 # Environment variable handling (no heavy deps)
 python-dotenv==1.0.1
+
+# LogGuard feature (log security): ORM + migrations + AI explainer client.
+# Pinned to the versions verified in the standalone LogGuard project.
+sqlalchemy==2.0.35
+alembic==1.14.0
+groq==1.7.0

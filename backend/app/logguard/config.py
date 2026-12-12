@@ -1,0 +1,96 @@
+"""LogGuard settings adapter (GitShield integration).
+
+Preserves the frozen Settings surface exactly (same field names, same
+defaults, same env-var names as standalone LogGuard) so that no frozen
+contract or threshold changes. On top of that it layers GitShield
+integrations so the two products share credentials without duplication:
+
+- ``api_auth_key``: LOGGUARD env wins; falls back to the GitShield
+  ``API_AUTH_KEY`` value (``GITSHIELD_API_AUTH_KEY`` / ``API_AUTH_KEY``).
+- ``groq_api_key`` / ``groq_model``: LogGuard env wins; falls back to the
+  GitShield Groq provider settings.
+- ``database_url``: LogGuard env wins; falls back to the GitShield data
+  directory (``logguard.db`` next to ``gitshield.db``).
+
+Everything still comes from environment variables; nothing is hardcoded.
+"""
+from __future__ import annotations
+
+import os
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Frozen Settings (same contract as standalone LogGuard config)."""
+
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    # Auth: UUIDv4 API key for write operations (matrix A14).
+    api_auth_key: str = ""
+
+    # AI explainer (Phase 4; Groq provider).
+    groq_api_key: str = ""
+    groq_model: str = "openai/gpt-oss-120b"
+
+    # Detection thresholds (matrix §2.1 defaults; frozen).
+    loss_threshold_pct: float = 0.05
+    min_volume_threshold: int = 100
+    absolute_loss_limit: int = 5
+    filter_threshold_pct: float = 0.10
+    delay_threshold_ms: int = 200
+    dup_threshold_pct: float = 0.05
+
+    # Storage (Alembic is the only migration path, matrix A2).
+    database_url: str = ""
+
+
+def _gitshield_fallbacks() -> dict:
+    """Read the GitShield-prefixed env vars used as integration fallbacks.
+
+    GitShield's own Settings reads both bare names (via its
+    ``_apply_bare_env_fallbacks``) and ``GITSHIELD_``-prefixed names, so we
+    check the prefixed form first, then the bare form.
+    """
+    def pick(bare: str, prefixed: str) -> str:
+        return os.environ.get(prefixed, "") or os.environ.get(bare, "")
+
+    return {
+        "api_auth_key": pick("API_AUTH_KEY", "GITSHIELD_API_AUTH_KEY"),
+        "groq_api_key": pick("GROQ_API_KEY", "GITSHIELD_GROQ_API_KEY"),
+        "groq_model": pick("GROQ_MODEL", "GITSHIELD_GROQ_MODEL"),
+        "database_url": pick("DATABASE_URL", "GITSHIELD_DATABASE_PATH"),
+    }
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return the cached Settings instance, layered with GitShield fallbacks.
+
+    LogGuard's own env values always win; the GitShield values only fill in
+    gaps. Thresholds are never overridden by the integration layer.
+    """
+    s = Settings()
+    fb = _gitshield_fallbacks()
+    if not s.api_auth_key and fb["api_auth_key"]:
+        s.api_auth_key = fb["api_auth_key"]
+    if not s.groq_api_key and fb["groq_api_key"]:
+        s.groq_api_key = fb["groq_api_key"]
+    if s.groq_model == "openai/gpt-oss-120b" and fb["groq_model"]:
+        s.groq_model = fb["groq_model"]
+    if not s.database_url:
+        # Default: logguard.db next to the GitShield database (data/ dir).
+        if fb["database_url"] and "gitshield.db" in fb["database_url"]:
+            from pathlib import Path
+
+            parent = Path(fb["database_url"]).parent
+            s.database_url = f"sqlite:///{parent / 'logguard.db'}"
+        else:
+            s.database_url = "sqlite:///./logguard.db"
+    return s
+
+
+def reset_settings_cache() -> None:
+    """Clear the cache (used by tests that change env vars)."""
+    get_settings.cache_clear()
