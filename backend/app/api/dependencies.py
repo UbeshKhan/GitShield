@@ -1,16 +1,20 @@
-"""FastAPI dependency providers.
-
-Central place to build and cache long-lived objects (settings, the
-database, the GitHub client, and the analysis service) so routes stay
-thin and tests can override them easily.
-"""
-
 from __future__ import annotations
+
+import hmac
+import logging
+
+from fastapi import Depends, HTTPException
+from fastapi.security import APIKeyHeader
 
 from ..config import Settings, get_settings
 from ..github_integration import GitHubClient
 from ..services import AnalysisService
 from ..storage import ReportStore
+
+logger = logging.getLogger(__name__)
+
+#: Header name for the API key.
+_AUTH_HEADER = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
 def get_configuration() -> Settings:
@@ -27,3 +31,33 @@ def get_analysis_service() -> AnalysisService:
 
 def get_report_store() -> ReportStore:
     return ReportStore()
+
+
+def require_auth(
+    api_key: str | None = Depends(_AUTH_HEADER),
+    settings: Settings = Depends(get_configuration),
+) -> str:
+    """FastAPI dependency that enforces API-key authentication.
+
+    - If ``settings.api_auth_key`` is ``None`` or empty, authentication is
+      disabled (development mode) and the dependency returns immediately.
+    - Otherwise the caller must supply a matching ``X-API-Key`` header.
+
+    Returns the validated key (useful for audit logging).
+    """
+    # Never log the raw keys (neither the supplied nor the expected one).
+    logger.debug(
+        "require_auth: key_present=%s auth_enabled=%s",
+        bool(api_key),
+        bool(settings.api_auth_key),
+    )
+    expected = settings.api_auth_key
+    if not expected:
+        # Auth disabled — no key required.
+        return ""
+    if api_key is None:
+        raise HTTPException(status_code=403, detail="Not authenticated")
+    # Use constant-time comparison to avoid timing side-channels.
+    if not hmac.compare_digest(api_key, expected):
+        raise HTTPException(status_code=403, detail="Invalid API key")
+    return api_key
