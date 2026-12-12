@@ -44,13 +44,13 @@ class ReportGenerationAgent(Agent):
             # Delegate to the deterministic report builder.
             from ..services.report_service import build_report_from_finding_dicts
 
-            raw = build_report_from_finding_dicts(
+            report_obj = build_report_from_finding_dicts(
                 repository=repo.full_name,
                 branch=repo.branch,
                 raw_findings=[f.model_dump(mode="json") for f in findings],
                 ai_provider=provider_name,
             )
-            result.raw = raw
+            result.raw = report_obj
             _Fallback().mark(result, "mock provider -> deterministic report builder")
             return result
 

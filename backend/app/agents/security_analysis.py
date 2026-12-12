@@ -67,7 +67,10 @@ class SecurityAnalysisAgent(Agent):
 
         r = self._ask(
             "security_analysis",
-            {"repo": repo_payload(owner, repo_name, branch), "files": files_payload(target)},
+            {
+                "repo": repo_payload(owner, repo_name, branch),
+                "files": files_payload(target, code_index=self.code_index),
+            },
             _INSTRUCTIONS,
             max_tokens=4096,
         )
