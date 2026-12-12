@@ -2,6 +2,7 @@
 
 from .analysis import AnalysisStartRequest, AnalysisStatusOut, RunOut
 from .github import BranchOut, GitHubRepoResponse, OwnerNameValidation, RepoMetaOut
+from .prioritization import PrioritizationOut, PriorityAssessmentOut, PriorityFactorOut
 from .report import FindingOut, ReportListEntry, ReportOut
 
 __all__ = [
@@ -15,4 +16,7 @@ __all__ = [
     "FindingOut",
     "ReportListEntry",
     "ReportOut",
+    "PrioritizationOut",
+    "PriorityAssessmentOut",
+    "PriorityFactorOut",
 ]
