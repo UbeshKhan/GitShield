@@ -29,6 +29,7 @@ from app.logguard.detection.discrepancy.models import (
 )
 from app.logguard.storage.models import (
     DiscrepancyIncidentStateRow,
+    DiscrepancyPipelineStateRow,
     DiscrepancyWindowRow,
     utcnow,
     uuid_hex,
@@ -201,6 +202,39 @@ class DiscrepancyStore:
     def incident_row_id(self, dedup_key: str) -> str | None:
         row = self._session.get(DiscrepancyIncidentStateRow, dedup_key)
         return None if row is None else row.incident_row_id
+
+    # -- coordination ------------------------------------------------------
+    def version(self, pipeline_id: UUID) -> int:
+        """Durable state version of a pipeline (0 before the first write)."""
+        row = self._session.get(DiscrepancyPipelineStateRow, uuid_hex(pipeline_id))
+        return 0 if row is None else int(row.version)
+
+    def versions(self) -> dict[str, int]:
+        """Every pipeline that has durable state, with its version."""
+        rows = self._session.execute(
+            select(
+                DiscrepancyPipelineStateRow.pipeline_id,
+                DiscrepancyPipelineStateRow.version,
+            )
+        ).all()
+        return {row[0]: int(row[1]) for row in rows}
+
+    def bump_version(self, pipeline_id: UUID) -> int:
+        """Advance the pipeline version; called inside the locked transaction.
+
+        The read-modify-write is safe because the caller holds the cross-process
+        write lock (see ``coordination.py``).
+        """
+        key = uuid_hex(pipeline_id)
+        row = self._session.get(DiscrepancyPipelineStateRow, key)
+        if row is None:
+            row = DiscrepancyPipelineStateRow(pipeline_id=key, version=1)
+            self._session.add(row)
+        else:
+            row.version = int(row.version) + 1
+            row.updated_at = utcnow()
+        self._session.flush()
+        return int(row.version)
 
     def prune_incidents(self, before: datetime) -> int:
         """Delete closed state rows not seen since ``before`` (open rows stay)."""

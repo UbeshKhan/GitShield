@@ -352,11 +352,79 @@ with an open incident, so a cleanup can never hide an unresolved discrepancy.
 **Concurrency:** one tracker per pipeline, guarded by a per-tracker lock, and
 a global lock for the tracker registry. The unique window constraint plus the
 open-incident lookup keep concurrent ingestion from creating duplicate
-incidents. SQLite serializes writers; a multi-worker deployment is not
-supported without switching to a server database.
+incidents. Cross-process safety is described in section 12 (CP-16.3).
 
-**Remaining limitations:** several application workers are not coordinated
-(the `dedup_key` primary key and the window unique constraint still prevent
-duplicate rows, but a worker can see another worker's change only after a
-reload). Recovery evidence stays out of the frozen evidence table. Tracker
-history is pruned per ingestion, not by a background job.
+**Remaining limitations:** recovery evidence stays out of the frozen evidence
+table. Tracker history is pruned per ingestion, not by a background job.
+
+## 12. Multi-worker safety (CP-16.3)
+
+CP-16.2 made the state durable, but every process still evaluated its own copy.
+With several workers that is a lost update: two workers read the same history,
+each advance its own counters, and the later commit overwrites the other.
+
+**Coordination table.** `pipeline_discrepancy_state` (one row per pipeline) is
+new in migration `c7d2e9f13a04`:
+
+| Column | Meaning |
+|---|---|
+| `pipeline_id` | primary key, `CHAR(32)` hex like every other LogGuard id |
+| `version` | incremented once per committed CP-15 unit of work |
+| `updated_at` | naive UTC timestamp of the last bump |
+
+**Write path.** The ingestion call commits the telemetry batch first, then the
+CP-15 unit runs as its own short transaction under an exclusive lock taken
+before the first read (`coordination.py`):
+
+* SQLite: a dedicated engine whose transactions start with `BEGIN IMMEDIATE`,
+  so a second worker waits at `busy_timeout` instead of reading a stale
+  snapshot and failing at commit. The read-modify-write is atomic.
+* PostgreSQL: `SELECT ... FOR UPDATE` on the pipeline's state row, so only the
+  same pipeline is serialized.
+* Inside the lock the worker compares `version` with the version its in-memory
+tracker was built at. If they differ, another worker wrote, so the tracker is
+dropped and hydrated from the committed tables before evaluation.
+* Windows, incident counters and the version bump commit together. A duplicate
+  window merges into the existing row (unique constraint plus per-key max), and
+a repeated dedup key updates the same incident state row and the same frozen
+incident row.
+* Lock contention is retried `DISCREPANCY_STATE_MAX_ATTEMPTS` times. If it
+still
+  fails, the error reaches the existing warning boundary: the telemetry batch
+  stays stored and the next batch starts from the committed state.
+
+**Read path.** `GET /pipeline-discrepancies*` calls `provider.refresh(db)`,
+which rebuilds any tracker whose durable version changed. A worker that never
+saw the newest batches still answers with the newest stored windows and
+incidents, so the API is consistent across workers and after a restart.
+
+**Settings (additive env vars):**
+
+| Setting | Default | Effect |
+|---|---|---|
+| `DISCREPANCY_STATE_SYNC_TIMEOUT_SECONDS` | 5 | Seconds to wait for the pipeline write lock |
+| `DISCREPANCY_STATE_MAX_ATTEMPTS` | 3 | Attempts for the serialized unit before the error boundary |
+| `DISCREPANCY_STATE_RETRY_DELAY_SECONDS` | 0.05 | Base delay between attempts (linear) |
+
+**Deployment configurations.**
+
+| Configuration | Status | Notes |
+|---|---|---|
+| One process, SQLite file | Supported | Lock is uncontended; behavior is CP-16.2 |
+| Several workers on one host, SQLite file | Supported | `BEGIN IMMEDIATE` + `busy_timeout` serialize writers; write throughput is one transaction at a time |
+| Several hosts, SQLite file on a network share | Not supported | SQLite file locking over NFS/SMB is unreliable |
+| Several workers, PostgreSQL | Supported (code path) | Row lock per pipeline; the PostgreSQL branch is not covered by the SQLite test suite |
+| In-memory SQLite | Test only | One connection, no cross-process locking |
+
+**SQLite limits.** SQLite allows one writer for the whole database. Every
+CP-15 unit therefore waits for other writers (telemetry ingestion included) and
+the wait is bounded by `DISCREPANCY_STATE_SYNC_TIMEOUT_SECONDS`. A long
+write transaction anywhere in the app delays discrepancy updates, and a worker
+that times out skips that batch's discrepancy work (a warning is logged). For
+high write rates use PostgreSQL.
+
+**Guarantees under concurrency:** no lost window, no duplicated window row, no
+duplicate open incident, counters never decrease, and the state row always
+agrees with the frozen incident row it points at. A recurrence after a
+recovery is a new incident (CP-15 semantics), so the frozen table can hold more
+than one row for a dedup key over time; only one is open.

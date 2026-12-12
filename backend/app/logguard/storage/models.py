@@ -9,7 +9,7 @@ Note: the blueprint stores `TelemetryBatch.batch_id` in `telemetry_batches.id`.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -29,7 +29,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 def utcnow() -> datetime:
     """Naive UTC now (storage convention; API renders with Z suffix)."""
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 def _uuid() -> str:
@@ -49,10 +49,10 @@ class PipelineRow(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
 
-    stages: Mapped[list["PipelineStageRow"]] = relationship(
+    stages: Mapped[list[PipelineStageRow]] = relationship(
         back_populates="pipeline", cascade="all, delete-orphan", order_by="PipelineStageRow.order_index"
     )
-    incidents: Mapped[list["IncidentRow"]] = relationship(back_populates="pipeline")
+    incidents: Mapped[list[IncidentRow]] = relationship(back_populates="pipeline")
 
 
 class PipelineStageRow(Base):
@@ -67,7 +67,7 @@ class PipelineStageRow(Base):
     description: Mapped[str | None] = mapped_column(String, nullable=True)
     order_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
-    pipeline: Mapped["PipelineRow"] = relationship(back_populates="stages")
+    pipeline: Mapped[PipelineRow] = relationship(back_populates="stages")
 
 
 class TelemetryBatchRow(Base):
@@ -79,10 +79,10 @@ class TelemetryBatchRow(Base):
     source_id: Mapped[str] = mapped_column(String, nullable=False)
     batch_metadata: Mapped[dict | None] = mapped_column("metadata", SqliteJSON, nullable=True)
 
-    events: Mapped[list["TelemetryEventRow"]] = relationship(
+    events: Mapped[list[TelemetryEventRow]] = relationship(
         back_populates="batch", cascade="all, delete-orphan"
     )
-    incidents: Mapped[list["IncidentRow"]] = relationship(back_populates="batch")
+    incidents: Mapped[list[IncidentRow]] = relationship(back_populates="batch")
 
 
 class TelemetryEventRow(Base):
@@ -99,7 +99,7 @@ class TelemetryEventRow(Base):
     error: Mapped[str | None] = mapped_column(String, nullable=True)
     payload: Mapped[dict] = mapped_column(SqliteJSON, nullable=False, default=dict)
 
-    batch: Mapped["TelemetryBatchRow"] = relationship(back_populates="events")
+    batch: Mapped[TelemetryBatchRow] = relationship(back_populates="events")
 
 
 class IncidentRow(Base):
@@ -117,12 +117,12 @@ class IncidentRow(Base):
     priority: Mapped[str] = mapped_column(String, nullable=False)
     created_by: Mapped[str | None] = mapped_column(String, nullable=True)
 
-    pipeline: Mapped["PipelineRow"] = relationship(back_populates="incidents")
-    batch: Mapped["TelemetryBatchRow"] = relationship(back_populates="incidents")
-    evidence: Mapped[list["DetectionEvidenceRow"]] = relationship(
+    pipeline: Mapped[PipelineRow] = relationship(back_populates="incidents")
+    batch: Mapped[TelemetryBatchRow] = relationship(back_populates="incidents")
+    evidence: Mapped[list[DetectionEvidenceRow]] = relationship(
         back_populates="incident", cascade="all, delete-orphan"
     )
-    explanations: Mapped[list["RootCauseExplanationRow"]] = relationship(
+    explanations: Mapped[list[RootCauseExplanationRow]] = relationship(
         back_populates="incident", cascade="all, delete-orphan"
     )
 
@@ -139,7 +139,7 @@ class DetectionEvidenceRow(Base):
     metrics: Mapped[dict] = mapped_column(SqliteJSON, nullable=False, default=dict)
     timestamp: Mapped[datetime] = mapped_column(nullable=False)
 
-    incident: Mapped["IncidentRow"] = relationship(back_populates="evidence")
+    incident: Mapped[IncidentRow] = relationship(back_populates="evidence")
 
 
 class RootCauseExplanationRow(Base):
@@ -155,7 +155,7 @@ class RootCauseExplanationRow(Base):
     evidence_ids: Mapped[list] = mapped_column(SqliteJSON, nullable=False, default=list)
     created_at: Mapped[datetime] = mapped_column(nullable=False, index=True)
 
-    incident: Mapped["IncidentRow"] = relationship(back_populates="explanations")
+    incident: Mapped[IncidentRow] = relationship(back_populates="explanations")
 
 
 class CollectorRow(Base):
@@ -236,6 +236,24 @@ class DiscrepancyIncidentStateRow(Base):
     location_certain: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
+
+
+class DiscrepancyPipelineStateRow(Base):
+    """Per-pipeline coordination row for CP-15 writes (CP-16.3).
+
+    ``version`` is bumped in the same transaction that writes windows and
+    incident state. A worker that finds a different version rehydrates its
+    tracker from the database, so no process evaluates a stale history and no
+    counter update is lost between workers.
+    """
+
+    __tablename__ = "pipeline_discrepancy_state"
+
+    pipeline_id: Mapped[str] = mapped_column(
+        String(32), ForeignKey("pipelines.id"), primary_key=True
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
 
 
