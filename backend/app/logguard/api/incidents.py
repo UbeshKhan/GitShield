@@ -25,9 +25,12 @@ from app.logguard.api.dto import (
     incident_to_summary,
 )
 from app.logguard.api.errors import api_error
-from app.logguard.intelligence.ai_explainer import explain_incident as generate_explanation
 from app.logguard.storage.models import IncidentRow
 from app.logguard.storage.repository import StorageRepository
+
+def generate_explanation(*args, **kwargs):
+    from app.logguard.intelligence.ai_explainer import explain_incident
+    return explain_incident(*args, **kwargs)
 
 router = APIRouter(prefix="/incidents", tags=["incidents"])
 
@@ -124,3 +127,51 @@ def explain_incident(
         delete_previous=force,
     )
     return _explanation_to_dto(explanation_row)
+
+
+@router.get(
+    "/{incident_id}/root-cause",
+    dependencies=[Depends(rate_limit)],
+)
+def get_root_cause(incident_id: str, db: Session = Depends(get_db)) -> dict:
+    """Return structured root-cause analysis (CP-16) for an incident.
+
+    Aggregates CP-14 (disappearance) and CP-15 (discrepancy) evidence to
+    produce a categorised, confidence-scored, timeline-enriched explanation
+    with recommended actions. Falls back to deterministic analysis when the
+    AI provider is unavailable.
+    """
+    from app.logguard.intelligence.rca_engine import analyze_incident
+    from app.logguard.models.incident import Incident
+    from app.logguard.models.detection import DetectionEvidence
+
+    parsed = _parse_incident_id(incident_id)
+    row = _load_incident(db, parsed)
+    if row is None:
+        raise api_error(404, f"Incident {parsed} not found")
+
+    # Build the Pydantic Incident model from the DB row
+    evidence = [
+        DetectionEvidence(
+            id=e.id,
+            incident_id=e.incident_id,
+            type=e.type,
+            description=e.description,
+            metrics=e.metrics or {},
+            timestamp=e.timestamp,
+        )
+        for e in row.evidence
+    ]
+    incident = Incident(
+        id=row.id,
+        pipeline_id=row.pipeline_id,
+        batch_id=row.batch_id,
+        detected_at=row.detected_at,
+        status=row.status,
+        evidence=evidence,
+        priority=row.priority,
+        created_by=row.created_by,
+    )
+    repo = StorageRepository(db)
+    result = analyze_incident(incident, repo)
+    return result
