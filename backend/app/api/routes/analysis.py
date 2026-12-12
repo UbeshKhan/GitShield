@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 
 from ...config import Settings, get_settings, normalize_owner_name
 from ...models import AnalysisStatus
 from ...schemas import AnalysisStartRequest, RunOut
 from ...services import AnalysisService
-from ..dependencies import get_analysis_service
+from ..dependencies import get_analysis_service, require_auth
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -36,6 +40,7 @@ def start(
     payload: AnalysisStartRequest,
     service: AnalysisService = Depends(get_analysis_service),
     settings: Settings = Depends(get_settings),
+    api_key: str = Depends(require_auth),
 ) -> RunOut:
     """Start an analysis.
 
@@ -44,6 +49,9 @@ def start(
     blocks until the analysis completes (bounded to 60s) — convenient
     for small repositories and for tests.
     """
+    # Key validated by require_auth dependency
+    _ = api_key
+
     try:
         owner, name = normalize_owner_name(payload.owner, payload.name)
     except ValueError as exc:
@@ -51,12 +59,13 @@ def start(
 
     branch = payload.branch or "main"
     if payload.wait:
+        # Acquire a concurrency slot so the limit is enforced identically
+        # for both the synchronous and background paths.
         run = service.start_analysis(owner, name, branch)
         service.runs.update(run.id, AnalysisStatus.RUNNING.value, started=True)
         try:
-            # Pass payload.branch (may be None) so the pipeline can resolve
-            # the repository's actual default branch.
-            out = service.execute(owner, name, payload.branch)
+            with service._concurrency_semaphore:
+                out = service.execute(owner, name, payload.branch)
             service.runs.update(
                 run.id,
                 AnalysisStatus.COMPLETED.value,
@@ -64,8 +73,18 @@ def start(
                 finished=True,
             )
         except Exception as exc:  # noqa: BLE001
-            service.runs.update(run.id, AnalysisStatus.FAILED.value, error=str(exc), finished=True)
-            raise HTTPException(status_code=500, detail=f"analysis failed: {exc}") from exc
+            logger.exception("analysis %s failed: %s", run.id, exc)
+            service.runs.update(
+                run.id,
+                AnalysisStatus.FAILED.value,
+                error=str(exc),
+                finished=True,
+            )
+            # Return a generic message; details are logged server-side only.
+            raise HTTPException(
+                status_code=500,
+                detail="Analysis failed. Check server logs for details.",
+            ) from exc
         row = service.runs.get(run.id)
         return _run_out_from_db(row or run.model_dump())
 
@@ -77,8 +96,12 @@ def start(
 def get_analysis(
     analysis_id: str,
     service: AnalysisService = Depends(get_analysis_service),
+    api_key: str = Depends(require_auth),
 ) -> RunOut:
     """Poll the status of an analysis run."""
+    # Key validated by require_auth dependency
+    _ = api_key
+
     row = service.runs.get(analysis_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"analysis {analysis_id!r} not found")

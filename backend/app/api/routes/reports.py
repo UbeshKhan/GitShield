@@ -4,9 +4,16 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from ...schemas import FindingOut, ReportListEntry, ReportOut
+from ...schemas import (
+    FindingOut,
+    PrioritizationOut,
+    PriorityAssessmentOut,
+    ReportListEntry,
+    ReportOut,
+)
+from ...services import UNKNOWN_FACTORS, SCORING_NOTES, prioritize_findings
 from ...storage import ReportStore
-from ..dependencies import get_report_store
+from ..dependencies import get_report_store, require_auth
 
 router = APIRouter()
 
@@ -28,6 +35,7 @@ def _to_entry(row: dict, total: int = 0, top: str | None = None) -> ReportListEn
 def list_reports(
     repository: str | None = None,
     store: ReportStore = Depends(get_report_store),
+    _auth: str = Depends(require_auth),
 ) -> list[ReportListEntry]:
     """List generated reports, most recent first."""
     rows = store.list(repository=repository)
@@ -44,7 +52,11 @@ def list_reports(
 
 
 @router.get("/{report_id}", response_model=ReportOut)
-def get_report(report_id: str, store: ReportStore = Depends(get_report_store)) -> ReportOut:
+def get_report(
+    report_id: str,
+    store: ReportStore = Depends(get_report_store),
+    _auth: str = Depends(require_auth),
+) -> ReportOut:
     """Fetch a full report by id."""
     raw = store.get(report_id)
     if raw is None:
@@ -67,3 +79,34 @@ def get_report(report_id: str, store: ReportStore = Depends(get_report_store)) -
         markdown_path=raw.get("markdown_path"),
     )
     return out
+
+
+@router.get("/{report_id}/priority", response_model=PrioritizationOut)
+def get_report_priority(
+    report_id: str,
+    store: ReportStore = Depends(get_report_store),
+    _auth: str = Depends(require_auth),
+) -> PrioritizationOut:
+    """Security-informed prioritization of a report's findings (CP-17).
+
+    Deterministic, evidence-based ranking: each finding carries a 0-100
+    score, an action bucket, the additive factors that produced it, and the
+    factors GitShield does *not* know (exploit availability, reachability,
+    CVSS, deployment exposure) — recorded, not invented.
+    """
+    raw = store.get(report_id)
+    if raw is None:
+        raise HTTPException(status_code=404, detail=f"report {report_id!r} not found")
+    report = store.to_report(raw)
+    assessments = prioritize_findings(report.findings)
+    findings_out = [
+        PriorityAssessmentOut.model_validate(a.model_dump(mode="json")) for a in assessments
+    ]
+    return PrioritizationOut(
+        report_id=report.id,
+        total_findings=len(findings_out),
+        top_priority=findings_out[0].bucket if findings_out else None,
+        findings=findings_out,
+        scoring_notes=list(SCORING_NOTES),
+        unknown_factors_legend=list(UNKNOWN_FACTORS),
+    )
