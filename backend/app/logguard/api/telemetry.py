@@ -21,7 +21,10 @@ from app.logguard.api.errors import api_error
 from app.logguard.config import get_settings
 from app.logguard.detection.disappearance import evaluate_source_disappearance
 from app.logguard.detection.engine import detect
-from app.logguard.detection.pipeline_discrepancies import track_batch
+from app.logguard.detection.pipeline_discrepancies import (
+    drain_discrepancy_jobs,
+    enqueue_discrepancy_job,
+)
 from app.logguard.detection.thresholds import DetectionThresholds
 from app.logguard.ingestion.ingestion import DuplicateBatchError, IngestionService
 from app.logguard.ingestion.normalizer import NormalizationError, normalize_batch
@@ -74,12 +77,24 @@ def ingest_batch(
     except Exception:
         logger.warning("Source disappearance evaluation failed", exc_info=True)
 
-    # CP-15: pipeline discrepancy detection (own error boundary, runs after
-    # the frozen detector and CP-14; a failure here never drops the batch).
+    # CP-15 (CP-16.3.1): enqueue durable processing job in the SAME transaction
+    # as the telemetry batch, then commit before processing. This guarantees a
+    # committed batch always has a durable pending/retryable job record.
     try:
-        track_batch(db, batch, UUID(pipeline.id))
+        enqueue_discrepancy_job(db, batch.batch_id, UUID(pipeline.id))
+        db.commit()
     except Exception:
-        logger.warning("Pipeline discrepancy evaluation failed", exc_info=True)
+        db.rollback()
+        logger.warning("Could not enqueue pipeline discrepancy job", exc_info=True)
+        # Do not drop the accepted batch; a recovery scan can be added later.
+        # Re-create job on next attempt is not possible without tx, so fail safe:
+        raise
+
+    # Best-effort bounded drain. Failures never affect the accepted batch.
+    try:
+        drain_discrepancy_jobs(db.get_bind(), limit=None)
+    except Exception:
+        logger.warning("Pipeline discrepancy job drain failed", exc_info=True)
 
     return BatchAcceptedDTO(
         batch_id=str(batch.batch_id),

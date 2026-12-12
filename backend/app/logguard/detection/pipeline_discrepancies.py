@@ -1,55 +1,37 @@
 """Runtime glue: telemetry ingestion -> CP-15 pipeline discrepancy detection.
 
-This module is the only host-side code CP-15 needs. It keeps one
-`DiscrepancyTracker` per pipeline, feeds it every ingested batch after the
-frozen detection engine has run, persists feature-owned incidents through the
-existing `StorageRepository`, and closes the stored incident when CP-15 reports
-a recovery.
-
-Restart safety (CP-16.2): window history and incident state live in the two
-`pipeline_discrepancy_*` tables (see `store.py`). On first use a tracker is
-hydrated from the database, so after a restart it:
-
-* resumes the same open incident (same id, same detected_at) instead of
-  opening a duplicate;
-* keeps its persistence counters (`occurrence_count`, `peak_discrepancy_pct`);
-* continues a recovery run that was in progress;
-* answers the read-only API with the stored windows before new traffic arrives.
-
-Multi-worker safety (CP-16.3): the CP-15 unit is its own short transaction
-taken under a cross-process write lock (`coordination.py`). The lock is held
-from the first statement, the tracker is rehydrated when the durable state
-version changed, and the version is bumped in the same commit as the windows
-and incident counters. So two workers cannot lose each other's updates, and a
-duplicate window stays one row.
+CP-16.3.1 adds a durable outbox/job for CP-15 processing. The telemetry batch
+is committed first; a discrepancy job row is created in the SAME transaction as
+the batch so a committed batch always has a durable pending record. Workers
+drain jobs with leases (at-least-once). Processing is idempotent because window
+merge is max-merge and incident dedup uses stable dedup keys.
 """
 from __future__ import annotations
 
 import logging
+import os
 import threading
-import time
 from datetime import timedelta
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, OperationalError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, selectinload, sessionmaker
 
 from app.logguard.detection.discrepancy import (
     DiscrepancyThresholds,
     DiscrepancyTracker,
     PipelineDefinition,
-    observation_from_batch,
     to_incident,
 )
-from app.logguard.detection.discrepancy.coordination import (
-    pipeline_write_transaction,
-)
+from app.logguard.detection.discrepancy.adapter import window_observation_from_batch
+from app.logguard.detection.discrepancy.coordination import pipeline_write_transaction
+from app.logguard.detection.discrepancy.jobs import DiscrepancyJobStore
 from app.logguard.detection.discrepancy.models import DiscrepancyIncident
 from app.logguard.detection.discrepancy.state import EvaluationResult, RetentionPolicy
 from app.logguard.detection.discrepancy.store import DiscrepancyStore, load_pipeline_ids
 from app.logguard.models.telemetry import TelemetryBatch
-from app.logguard.storage.models import IncidentRow, utcnow
+from app.logguard.storage.models import IncidentRow, TelemetryBatchRow, utcnow
 from app.logguard.storage.repository import StorageRepository
 
 logger = logging.getLogger(__name__)
@@ -60,18 +42,16 @@ PRIORITY_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 _lock = threading.Lock()
 _trackers: dict[UUID, DiscrepancyTracker] = {}
 _definitions: dict[UUID, PipelineDefinition] = {}
-#: Durable state version the in-memory tracker was last built or written at.
 _versions: dict[UUID, int] = {}
-#: Database identity (URL) the in-memory tracker belongs to. A host that
-#: switches database (tests, embedded use) must not reuse another DB's state.
 _tracker_db: dict[UUID, str] = {}
-#: dedup_key -> stored incident row id (hex). Mirrors the durable
-#: `pipeline_discrepancy_incidents.incident_row_id` column.
 _row_ids: dict[str, str] = {}
 
 
+def _worker_id() -> str:
+    return f"{os.getpid()}:{threading.get_ident()}"
+
+
 def _db_key(session: Session) -> str:
-    """Identity of the database a session is bound to."""
     try:
         bind = session.get_bind()
         url = getattr(bind, "url", None)
@@ -91,12 +71,21 @@ def _definition_for(pipeline_id: UUID) -> PipelineDefinition:
 
 
 def _retention_from(settings) -> RetentionPolicy:
-    """Retention comes from settings; window seconds is the unit of age."""
     return RetentionPolicy(
         max_windows_per_source=max(1, int(settings.discrepancy_max_windows_per_source)),
-        max_age_seconds=max(
-            1, int(float(settings.discrepancy_window_retention_hours) * 3600)
-        ),
+        max_age_seconds=max(1, int(float(settings.discrepancy_window_retention_hours) * 3600)),
+    )
+
+
+def _thresholds_from(settings) -> DiscrepancyThresholds:
+    from app.logguard.detection.thresholds import DetectionThresholds
+
+    shared = DetectionThresholds.from_settings(settings)
+    return DiscrepancyThresholds(
+        loss_threshold_pct=shared.loss_threshold_pct,
+        min_volume_threshold=shared.min_volume_threshold,
+        absolute_missing_limit=shared.absolute_loss_limit,
+        duplicate_tolerance_pct=shared.dup_threshold_pct,
     )
 
 
@@ -104,20 +93,10 @@ def _new_tracker(pipeline_id: UUID) -> DiscrepancyTracker:
     from app.logguard.config import get_settings
 
     settings = get_settings()
-    return DiscrepancyTracker(
-        _definition_for(pipeline_id),
-        _thresholds_from(settings),
-        retention=_retention_from(settings),
-    )
+    return DiscrepancyTracker(_definition_for(pipeline_id), _thresholds_from(settings), retention=_retention_from(settings))
 
 
-def _hydrate(
-    tracker: DiscrepancyTracker,
-    session: Session,
-    pipeline_id: UUID,
-    version: int | None = None,
-) -> None:
-    """Load persisted windows and incident state into a fresh tracker."""
+def _hydrate(tracker: DiscrepancyTracker, session: Session, pipeline_id: UUID, version: int | None = None) -> None:
     store = DiscrepancyStore(session)
     windows = store.load_windows(pipeline_id)
     if windows:
@@ -126,19 +105,11 @@ def _hydrate(
         tracker.restore_incidents((incident,))
         if row_id:
             _row_ids[incident.dedup_key] = row_id
-    # Make the read-only API answer with the stored windows before new traffic
-    # arrives (after a restart there is no analysis yet).
     tracker.reanalyze()
     _versions[pipeline_id] = store.version(pipeline_id) if version is None else version
 
 
 def get_tracker(session: Session, pipeline_id: UUID) -> DiscrepancyTracker:
-    """Return this process's tracker for a pipeline, synced with the database.
-
-    A tracker whose durable state version is behind is dropped and hydrated
-    again: another worker wrote windows or incident counters since it was
-    built, so evaluating the old copy would lose those updates.
-    """
     db_key = _db_key(session)
     with _lock:
         tracked_by = _tracker_db.get(pipeline_id)
@@ -165,9 +136,8 @@ def get_tracker(session: Session, pipeline_id: UUID) -> DiscrepancyTracker:
 
 
 def _drop_tracker(pipeline_id: UUID) -> None:
-    """Forget a pipeline's in-memory state so the next batch rehydrates it."""
     with _lock:
-        tracker =         _trackers.pop(pipeline_id, None)
+        tracker = _trackers.pop(pipeline_id, None)
         _definitions.pop(pipeline_id, None)
         _versions.pop(pipeline_id, None)
         _tracker_db.pop(pipeline_id, None)
@@ -176,21 +146,7 @@ def _drop_tracker(pipeline_id: UUID) -> None:
             _row_ids.pop(incident.dedup_key, None)
 
 
-def _thresholds_from(settings) -> DiscrepancyThresholds:
-    """Shared magnitude thresholds; windowed knobs keep CP-15 defaults."""
-    from app.logguard.detection.thresholds import DetectionThresholds
-
-    shared = DetectionThresholds.from_settings(settings)
-    return DiscrepancyThresholds(
-        loss_threshold_pct=shared.loss_threshold_pct,
-        min_volume_threshold=shared.min_volume_threshold,
-        absolute_missing_limit=shared.absolute_loss_limit,
-        duplicate_tolerance_pct=shared.dup_threshold_pct,
-    )
-
-
 def reset_trackers() -> None:
-    """Drop all in-memory tracker state (used by tests and app shutdown)."""
     with _lock:
         _trackers.clear()
         _definitions.clear()
@@ -200,11 +156,6 @@ def reset_trackers() -> None:
 
 
 def warm_trackers(session: Session) -> int:
-    """Build trackers for every pipeline with durable state (app startup).
-
-    Makes `GET /pipeline-discrepancies` answer with the stored windows right
-    after a restart, before new telemetry arrives.
-    """
     pipeline_ids = load_pipeline_ids(session)
     for pipeline_id in pipeline_ids:
         get_tracker(session, UUID(pipeline_id))
@@ -212,12 +163,6 @@ def warm_trackers(session: Session) -> int:
 
 
 def sync_trackers(session: Session) -> int:
-    """Rehydrate trackers whose durable state another worker advanced.
-
-    Called by the read-only API, so a worker that has not ingested the newest
-    batches still answers with the newest stored windows and incidents.
-    Returns the number of trackers rebuilt.
-    """
     durable = DiscrepancyStore(session).versions()
     with _lock:
         known = dict(_versions)
@@ -233,14 +178,10 @@ def sync_trackers(session: Session) -> int:
 
 
 class RuntimeDiscrepancyProvider:
-    """Read-only provider for the CP-15 router: every live tracker."""
-
     def refresh(self, session: Session) -> None:
-        """Align this process's trackers with the durable state (CP-16.3)."""
         try:
             sync_trackers(session)
         except Exception:
-            # The read-only API must keep answering even if the sync fails.
             logger.warning("Could not refresh discrepancy trackers", exc_info=True)
 
     def list_incidents(self) -> tuple[DiscrepancyIncident, ...]:
@@ -263,141 +204,217 @@ class RuntimeDiscrepancyProvider:
 discrepancy_provider = RuntimeDiscrepancyProvider()
 
 
-def track_batch(
-    session: Session,
-    batch: TelemetryBatch,
-    pipeline_id: UUID,
-) -> EvaluationResult:
-    """Feed one ingested batch to CP-15 and persist what it reports.
+def _row_to_batch(row: TelemetryBatchRow) -> TelemetryBatch:
+    from datetime import UTC
+    from datetime import datetime as _dt
+    from uuid import UUID as _UUID
 
-    Called after the frozen detection engine and after CP-14's detector, each
-    with its own error handling, so a failure here never blocks ingestion.
+    from app.logguard.models.telemetry import TelemetryEvent as _TE
 
-    The ingested batch is committed first, then the discrepancy work runs in
-    its own locked transaction (CP-16.3). A duplicate batch or a second worker
-    therefore merges into the committed state instead of racing it. Lock
-    contention is retried a bounded number of times; if it still fails, the
-    error reaches the caller's warning boundary and the telemetry batch stays
-    stored.
-    """
-    observation = observation_from_batch(batch, pipeline_id=pipeline_id)
-    batch_id = batch.batch_id
+    def _aware(v):
+        if isinstance(v, _dt):
+            return v if v.tzinfo is not None else v.replace(tzinfo=UTC)
+        return v
 
-    # CP-15 must own the write lock from its first statement, so the ingest
-    # transaction has to be finished before the locked unit starts.
-    session.commit()
+    events = []
+    for e in (row.events or []):
+        events.append(_TE(
+            event_id=_UUID(e.id),
+            stage=e.stage,
+            timestamp=_aware(e.timestamp),
+            payload=e.payload or {},
+            status=e.status,
+            error=e.error,
+        ))
+    return TelemetryBatch(
+        batch_id=_UUID(row.id),
+        ingestion_time=_aware(row.ingestion_time),
+        source=row.source,
+        source_id=row.source_id,
+        events=events,
+        metadata=row.batch_metadata or {},
+    )
 
+
+def enqueue_discrepancy_job(session: Session, batch_id: UUID, pipeline_id: UUID) -> None:
     from app.logguard.config import get_settings
 
     settings = get_settings()
-    attempts = max(1, int(settings.discrepancy_state_max_attempts))
-    delay = max(0.0, float(settings.discrepancy_state_retry_delay_seconds))
-    last_error: Exception | None = None
+    DiscrepancyJobStore(session).enqueue_if_missing(
+        batch_id=batch_id,
+        pipeline_id=pipeline_id,
+        max_attempts=max(1, int(settings.discrepancy_job_max_attempts)),
+    )
 
-    for attempt in range(attempts):
+
+def _apply_observation(session: Session, batch: TelemetryBatch, pipeline_id: UUID) -> EvaluationResult:
+    """Apply one batch under pipeline coordination. Caller owns session/tx."""
+    from app.logguard.config import get_settings
+
+    settings = get_settings()
+    observation = window_observation_from_batch(batch, pipeline_id=pipeline_id)
+    batch_id = batch.batch_id
+    with pipeline_write_transaction(session, pipeline_id) as db:
+        tracker = get_tracker(db, pipeline_id)
+        store = DiscrepancyStore(db)
+        tracker.record(observation)
+        merged = tracker.observation_for(observation.source_id, observation.window_start)
+        if merged is not None:
+            store.save_window(merged)
+        update = tracker.evaluate()
+        _persist_incidents(db, store, batch_id, pipeline_id, update)
+        pruned = tracker.take_pruned()
+        if pruned:
+            store.delete_windows(pipeline_id, pruned)
+        for incident in (update.new_incidents + update.updated_incidents + update.recovered_incidents):
+            store.save_incident(incident, _row_ids.get(incident.dedup_key))
+        store.prune_incidents(utcnow() - timedelta(days=float(settings.discrepancy_state_retention_days)))
+        version = store.bump_version(pipeline_id)
+    with _lock:
+        _versions[pipeline_id] = version
+    return update
+
+
+def _process_claimed_job(factory: sessionmaker[Session], job, *, worker_id: str) -> bool:
+    from app.logguard.config import get_settings
+
+    settings = get_settings()
+    try:
+        with factory() as session:
+            row = session.get(TelemetryBatchRow, job.batch_id)
+            if row is None:
+                DiscrepancyJobStore(session).mark_failed_terminal(
+                    job.id, error="telemetry batch not found", worker_id=worker_id
+                )
+                session.commit()
+                return False
+            batch = _row_to_batch(row)
+            pipeline_id = UUID(job.pipeline_id)
+            _apply_observation(session, batch, pipeline_id)
+            DiscrepancyJobStore(session).mark_completed(job.id, worker_id=worker_id)
+            session.commit()
+            return True
+    except (OperationalError, IntegrityError) as exc:
+        logger.info("Discrepancy job %s transient failure: %s", job.id, exc)
+        _drop_tracker(UUID(job.pipeline_id))
         try:
-            with pipeline_write_transaction(session, pipeline_id) as db:
-                tracker = get_tracker(db, pipeline_id)
-                store = DiscrepancyStore(db)
-
-                tracker.record(observation)
-                merged = tracker.observation_for(
-                    observation.source_id, observation.window_start
+            with factory() as session:
+                store = DiscrepancyJobStore(session)
+                current = store.get(job.id)
+                if current is None:
+                    session.commit()
+                    return False
+                attempt = int(current.attempts or 0)
+                max_attempts = int(current.max_attempts or 1)
+                delay = min(
+                    float(settings.discrepancy_job_retry_max_delay_seconds),
+                    float(settings.discrepancy_job_retry_delay_seconds) * (2 ** max(0, attempt - 1)),
                 )
-                if merged is not None:
-                    store.save_window(merged)
-
-                update = tracker.evaluate()
-                _persist_incidents(db, store, batch_id, pipeline_id, update)
-
-                pruned = tracker.take_pruned()
-                if pruned:
-                    store.delete_windows(pipeline_id, pruned)
-
-                for incident in (
-                    update.new_incidents
-                    + update.updated_incidents
-                    + update.recovered_incidents
-                ):
-                    store.save_incident(incident, _row_ids.get(incident.dedup_key))
-
-                store.prune_incidents(
-                    utcnow()
-                    - timedelta(days=float(settings.discrepancy_state_retention_days))
-                )
-                version = store.bump_version(pipeline_id)
-
-            # Only claim the version once it is durable.
-            with _lock:
-                _versions[pipeline_id] = version
-            return update
-        except (OperationalError, IntegrityError) as exc:
-            last_error = exc
-            _drop_tracker(pipeline_id)
-            if attempt + 1 < attempts:
-                logger.info(
-                    "Pipeline discrepancy state was busy; retrying (%s/%s)",
-                    attempt + 1,
-                    attempts,
-                )
-                time.sleep(delay * (attempt + 1))
-            continue
+                if attempt >= max_attempts:
+                    store.mark_failed_terminal(job.id, error=str(exc), worker_id=worker_id)
+                else:
+                    store.mark_retry(job.id, error=str(exc), delay_seconds=delay, worker_id=worker_id)
+                session.commit()
         except Exception:
-            _drop_tracker(pipeline_id)
-            raise
+            logger.warning("Could not record discrepancy job retry state", exc_info=True)
+        return False
+    except Exception as exc:
+        logger.warning("Discrepancy job %s failed", job.id, exc_info=True)
+        _drop_tracker(UUID(job.pipeline_id))
+        try:
+            with factory() as session:
+                store = DiscrepancyJobStore(session)
+                current = store.get(job.id)
+                if current is None:
+                    session.commit()
+                    return False
+                if int(current.attempts or 0) >= int(current.max_attempts or 1):
+                    store.mark_failed_terminal(job.id, error=str(exc), worker_id=worker_id)
+                else:
+                    delay = min(
+                        float(settings.discrepancy_job_retry_max_delay_seconds),
+                        float(settings.discrepancy_job_retry_delay_seconds),
+                    )
+                    store.mark_retry(job.id, error=str(exc), delay_seconds=delay, worker_id=worker_id)
+                session.commit()
+        except Exception:
+            logger.warning("Could not record discrepancy job failure", exc_info=True)
+        return False
 
-    assert last_error is not None
-    raise last_error
+
+def drain_discrepancy_jobs(bind, *, limit: int | None = None) -> dict[str, int]:
+    from app.logguard.config import get_settings
+
+    settings = get_settings()
+    max_jobs = int(settings.discrepancy_job_drain_limit if limit is None else limit)
+    if max_jobs <= 0:
+        return {"claimed": 0, "completed": 0, "failed": 0}
+    factory = sessionmaker(bind=bind, autoflush=False, expire_on_commit=False, future=True)
+    stats = {"claimed": 0, "completed": 0, "failed": 0}
+    worker = _worker_id()
+    for _ in range(max_jobs):
+        try:
+            with factory() as session:
+                job = DiscrepancyJobStore(session).claim_next(
+                    worker_id=worker,
+                    lease_seconds=float(settings.discrepancy_job_lease_seconds),
+                )
+                session.commit()
+        except (OperationalError, IntegrityError):
+            break
+        if job is None:
+            break
+        stats["claimed"] += 1
+        ok = _process_claimed_job(factory, job, worker_id=worker)
+        if ok:
+            stats["completed"] += 1
+        else:
+            stats["failed"] += 1
+    return stats
 
 
-def _persist_incidents(
-    session: Session,
-    store: DiscrepancyStore,
-    batch_id: UUID,
-    pipeline_id: UUID,
-    update: EvaluationResult,
-) -> None:
-    """Create, reattach, escalate and close the frozen incident rows."""
+def track_batch(session: Session, batch: TelemetryBatch, pipeline_id: UUID) -> EvaluationResult | None:
+    """Compatibility wrapper (CP-16.3.1).
+
+    Old callers expected this to commit and process synchronously. We keep that
+    shape: enqueue in current tx, commit so the batch+job are durable, then
+    drain via separate sessions. Lock contention is handled by durable retry
+    (no exception to caller unless drain infrastructure itself is broken).
+    """
+    enqueue_discrepancy_job(session, batch.batch_id, pipeline_id)
+    session.commit()
+    bind = session.get_bind()
+    drain_discrepancy_jobs(bind, limit=10)
+    return None
+
+
+def _persist_incidents(session: Session, store: DiscrepancyStore, batch_id: UUID, pipeline_id: UUID, update: EvaluationResult) -> None:
     repo = StorageRepository(session)
     for incident in update.new_incidents:
         existing = _existing_open_row(session, incident.dedup_key)
         if existing is None and store.incident_row_id(incident.dedup_key):
-            existing = session.get(
-                IncidentRow, store.incident_row_id(incident.dedup_key)
-            )
+            existing = session.get(IncidentRow, store.incident_row_id(incident.dedup_key))
             if existing is not None and existing.status != "open":
                 existing = None
         if existing is not None:
-            # Restart (or a second tracker instance): reattach to the open row
-            # this feature already stored for the same dedup key.
             _row_ids[incident.dedup_key] = existing.id
             _escalate(session, existing, incident.priority)
             continue
-        frozen = to_incident(
-            incident, batch_id=batch_id, definition=_definition_for(pipeline_id)
-        )
+        frozen = to_incident(incident, batch_id=batch_id, definition=_definition_for(pipeline_id))
         if frozen is None:
-            logger.info(
-                "Discrepancy %s has no frozen evidence type; not persisted",
-                incident.dedup_key,
-            )
+            logger.info("Discrepancy %s has no frozen evidence type; not persisted", incident.dedup_key)
             continue
         repo.save_incident(frozen)
         _row_ids[incident.dedup_key] = incident.id.hex
-
     for incident in update.recovered_incidents:
         _close_incident_row(session, incident)
-
     for incident in update.updated_incidents:
         _reflect_update(session, incident)
 
 
 def _existing_open_row(session: Session, dedup_key: str) -> IncidentRow | None:
-    """Open CP-15 incident already stored for this dedup key, if any."""
     rows = session.scalars(
-        select(IncidentRow)
-        .options(selectinload(IncidentRow.evidence))
-        .where(IncidentRow.created_by == CREATED_BY, IncidentRow.status == "open")
+        select(IncidentRow).options(selectinload(IncidentRow.evidence)).where(IncidentRow.created_by == CREATED_BY, IncidentRow.status == "open")
     ).all()
     for row in rows:
         for evidence in row.evidence:
@@ -415,7 +432,6 @@ def _row_for(session: Session, incident: DiscrepancyIncident) -> IncidentRow | N
     row = session.get(IncidentRow, incident.id.hex)
     if row is not None:
         return row
-    # Legacy rows written before state was stored: find them by dedup key.
     row = _existing_open_row(session, incident.dedup_key)
     if row is not None:
         _row_ids[incident.dedup_key] = row.id
@@ -423,7 +439,6 @@ def _row_for(session: Session, incident: DiscrepancyIncident) -> IncidentRow | N
 
 
 def _close_incident_row(session: Session, incident: DiscrepancyIncident) -> None:
-    """Close the stored incident CP-15 recovered (its own dedup identity)."""
     row = _row_for(session, incident)
     if row is None or row.status == "closed":
         return
@@ -432,7 +447,6 @@ def _close_incident_row(session: Session, incident: DiscrepancyIncident) -> None
 
 
 def _reflect_update(session: Session, incident: DiscrepancyIncident) -> None:
-    """Escalate the stored priority; never downgrade or duplicate the row."""
     row = _row_for(session, incident)
     if row is None:
         return

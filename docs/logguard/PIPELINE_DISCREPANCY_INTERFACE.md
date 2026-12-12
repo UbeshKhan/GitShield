@@ -388,10 +388,10 @@ dropped and hydrated from the committed tables before evaluation.
   window merges into the existing row (unique constraint plus per-key max), and
 a repeated dedup key updates the same incident state row and the same frozen
 incident row.
-* Lock contention is retried `DISCREPANCY_STATE_MAX_ATTEMPTS` times. If it
-still
-  fails, the error reaches the existing warning boundary: the telemetry batch
-  stays stored and the next batch starts from the committed state.
+* Lock contention is retried `DISCREPANCY_STATE_MAX_ATTEMPTS` times. Since
+  CP-16.3.1 a failure after the telemetry commit does not skip the batch: the
+  durable job stays `pending` for retry (section 13), so the next drain picks
+  it up from the committed state.
 
 **Read path.** `GET /pipeline-discrepancies*` calls `provider.refresh(db)`,
 which rebuilds any tracker whose durable version changed. A worker that never
@@ -420,7 +420,7 @@ incidents, so the API is consistent across workers and after a restart.
 CP-15 unit therefore waits for other writers (telemetry ingestion included) and
 the wait is bounded by `DISCREPANCY_STATE_SYNC_TIMEOUT_SECONDS`. A long
 write transaction anywhere in the app delays discrepancy updates, and a worker
-that times out skips that batch's discrepancy work (a warning is logged). For
+that times out leaves the durable job `pending` for retry (CP-16.3.1). For
 high write rates use PostgreSQL.
 
 **Guarantees under concurrency:** no lost window, no duplicated window row, no
@@ -428,3 +428,75 @@ duplicate open incident, counters never decrease, and the state row always
 agrees with the frozen incident row it points at. A recurrence after a
 recovery is a new incident (CP-15 semantics), so the frozen table can hold more
 than one row for a dedup key over time; only one is open.
+
+## 13. Durable retry / failed ingestion recovery (CP-16.3.1)
+
+CP-16.3 left one gap: a telemetry batch could be committed, then CP-15
+discrepancy processing could fail (SQLite write-lock timeout / worker crash)
+after the ingestion transaction. The API logged a warning and the batch was
+never retried, so CP-15 state could miss that batch permanently.
+
+CP-16.3.1 adds a durable DB-backed outbox job per `(batch_id, pipeline_id)`.
+
+**Table (migration `d8f3a1b2c4e5`, additive only):** `pipeline_discrepancy_jobs`
+
+| Column | Meaning |
+|---|---|
+| `id` | job id (hex UUID) |
+| `batch_id` / `pipeline_id` | unique work item (`UNIQUE(batch_id,pipeline_id)`) |
+| `status` | `pending`, `processing`, `completed`, `failed` (terminal) |
+| `attempts` / `max_attempts` | bounded retry counter |
+| `last_error` | last failure message (truncated) |
+| `claimed_by` / `claimed_at` / `lease_expires_at` | worker lease for crash recovery |
+| `next_attempt_at` | backoff / retry schedule |
+| `completed_at`, `created_at`, `updated_at` | audit timestamps |
+
+**Transaction guarantee (core):** the job row is enqueued in the **same DB
+transaction** as `TelemetryBatchRow` persistence (`enqueue_discrepancy_job()`
+flushes inside the ingestion request transaction). The endpoint commits batch +
+job together before any CP-15 processing/drain. Therefore a committed telemetry
+batch always has a durable processing record; a failed enqueue rolls back the
+whole ingestion transaction (no committed batch without job).
+
+**Lifecycle:**
+1. Ingest endpoint saves batch + enqueues pending job, then commits.
+2. A bounded drain claims one eligible job (`pending` and due, or `processing`
+   with expired lease) using an optimistic compare-and-update claim; on
+   PostgreSQL the selection uses `FOR UPDATE SKIP LOCKED`.
+3. Worker loads the committed batch, applies CP-15 observation under the
+   existing CP-16.3 pipeline write lock/versioned transaction, then marks job
+   `completed` only after successful CP-15 persistence commit.
+4. Transient errors (lock timeout / operational/integrity) set job back to
+   `pending` with exponential backoff (`next_attempt_at`) unless attempts are
+   exhausted.
+5. Unexpected errors retry similarly; exhausted attempts mark `failed`
+   (terminal) with `last_error`. Terminal jobs remain visible.
+6. Expired `processing` leases are reclaimable, so worker crashes do not strand
+   jobs.
+
+**Idempotency / at-least-once:** execution is at-least-once, not exactly-once.
+A crash between CP-15 state commit and job completion can reprocess the same
+batch. This is safe because window recording is max-merge per
+`(pipeline,source,window)`, incident dedup uses stable dedup keys, and state is
+rehydrated by version before apply. Reprocessing converges without duplicate
+open incidents or counter corruption.
+
+**API/contract impact:** no telemetry response shape changes. CP-14 runs in its
+own error boundary before enqueue; CP-15 drain failures are logged and never
+change the accepted batch response.
+
+**Settings (additive env vars):**
+
+| Setting | Default | Effect |
+|---|---|---|
+| `DISCREPANCY_JOB_MAX_ATTEMPTS` | 5 | Attempts before terminal `failed` |
+| `DISCREPANCY_JOB_LEASE_SECONDS` | 30 | Lease before a crashed claim is reclaimable |
+| `DISCREPANCY_JOB_RETRY_DELAY_SECONDS` | 1.0 | Base exponential backoff |
+| `DISCREPANCY_JOB_RETRY_MAX_DELAY_SECONDS` | 60 | Backoff cap |
+| `DISCREPANCY_JOB_DRAIN_LIMIT` | 20 | Max jobs per inline drain pass (0 disables) |
+
+**Limitations:** inline drain is best-effort and bounded (no background worker
+loop added); jobs are reclaimed on next drain/startup opportunity. PostgreSQL
+claim path (`FOR UPDATE SKIP LOCKED`) is implemented but not verified by a real
+PostgreSQL integration test in this worktree (SQLite is tested, including real
+separate processes).

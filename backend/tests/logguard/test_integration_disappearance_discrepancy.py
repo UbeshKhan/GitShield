@@ -215,7 +215,7 @@ def test_detectors_fail_independently(client, monkeypatch):
     def boom(*args, **kwargs):
         raise RuntimeError("cp15 exploded")
 
-    monkeypatch.setattr(telemetry_api, "track_batch", boom)
+    monkeypatch.setattr(telemetry_api, "drain_discrepancy_jobs", boom)
     _post(client, T0, CLEAN_COUNTS)
     _post(client, T0 + timedelta(minutes=20), LOSSY_COUNTS)
     assert any(row["created_by"] == CP14 for row in _incidents(client))
