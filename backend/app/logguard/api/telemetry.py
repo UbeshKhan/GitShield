@@ -9,6 +9,7 @@ Frozen behavior (matrix §4.2 row 1, A11/A12/A13/A14):
 """
 from __future__ import annotations
 
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, Request
@@ -18,11 +19,18 @@ from app.logguard.api.dependencies import get_db, rate_limit, require_api_key
 from app.logguard.api.dto import BatchAcceptedDTO, iso_ms
 from app.logguard.api.errors import api_error
 from app.logguard.config import get_settings
+from app.logguard.detection.disappearance import evaluate_source_disappearance
 from app.logguard.detection.engine import detect
+from app.logguard.detection.pipeline_discrepancies import (
+    drain_discrepancy_jobs,
+    enqueue_discrepancy_job,
+)
 from app.logguard.detection.thresholds import DetectionThresholds
 from app.logguard.ingestion.ingestion import DuplicateBatchError, IngestionService
 from app.logguard.ingestion.normalizer import NormalizationError, normalize_batch
 from app.logguard.storage.repository import StorageRepository
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/telemetry",
@@ -63,13 +71,30 @@ def ingest_batch(
     for incident in result.incidents:
         repo.save_incident(incident)
 
-    # CP-14: run source disappearance and pipeline discrepancy detection across batches.
+    # CP-14: source disappearance detection (own error boundary).
     try:
-        from app.logguard.detection.disappearance import evaluate_source_disappearance
         evaluate_source_disappearance(db, batch, UUID(pipeline.id), thresholds)
     except Exception:
-        import logging
-        logging.getLogger(__name__).warning("Source disappearance evaluation failed", exc_info=True)
+        logger.warning("Source disappearance evaluation failed", exc_info=True)
+
+    # CP-15 (CP-16.3.1): enqueue durable processing job in the SAME transaction
+    # as the telemetry batch, then commit before processing. This guarantees a
+    # committed batch always has a durable pending/retryable job record.
+    try:
+        enqueue_discrepancy_job(db, batch.batch_id, UUID(pipeline.id))
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.warning("Could not enqueue pipeline discrepancy job", exc_info=True)
+        # Do not drop the accepted batch; a recovery scan can be added later.
+        # Re-create job on next attempt is not possible without tx, so fail safe:
+        raise
+
+    # Best-effort bounded drain. Failures never affect the accepted batch.
+    try:
+        drain_discrepancy_jobs(db.get_bind(), limit=None)
+    except Exception:
+        logger.warning("Pipeline discrepancy job drain failed", exc_info=True)
 
     return BatchAcceptedDTO(
         batch_id=str(batch.batch_id),

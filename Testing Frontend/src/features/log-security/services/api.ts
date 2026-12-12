@@ -15,6 +15,7 @@
  * LogGuard API is same-origin under `/api/v1`.
  */
 import { API_BASE_URL } from '../../../config/api.js'
+import type { DiscrepancyView } from '../discrepancy/discrepancyTypes'
 import type {
   BatchAccepted,
   Collector,
@@ -103,6 +104,9 @@ export const getPipelineHealth = (pipelineId: string) =>
 export const getIncidents = () => request<IncidentSummary[]>('/incidents')
 export const getIncident = (id: string) => request<IncidentDetail>(`/incidents/${encodeURIComponent(id)}`)
 export const getCollectors = () => request<Collector[]>('/collectors')
+/** CP-15 read-only pipeline discrepancy views (latest window per source). */
+export const getPipelineDiscrepancies = () =>
+  request<DiscrepancyView[]>('/pipeline-discrepancies')
 
 // ---------------------------------------------------------------------------
 // Write endpoints (require X-API-KEY, matrix A14)
