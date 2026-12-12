@@ -8,9 +8,13 @@ from pydantic import BaseModel, Field, field_validator
 class AnalysisStartRequest(BaseModel):
     """Request body for ``POST /analysis/start``."""
 
-    owner: str
-    name: str
-    branch: str | None = None
+    owner: str = Field(..., max_length=100, description="GitHub owner/organization name")
+    name: str = Field(..., max_length=100, description="Repository name")
+    branch: str | None = Field(
+        default=None,
+        max_length=256,
+        description="Branch name. Must not contain path traversal sequences.",
+    )
     wait: bool = Field(
         default=False,
         description="Block until the analysis completes (useful for quick runs).",
@@ -31,7 +35,9 @@ class AnalysisStartRequest(BaseModel):
             return None
         # Branch names: no leading slash, no '..'; keep it simple.
         if v.startswith("/") or ".." in v:
-            raise ValueError("invalid branch name")
+            raise ValueError("invalid branch name: cannot start with '/' or contain '..'")
+        if v.startswith(".."):
+            raise ValueError("invalid branch name: cannot start with '..'")
         return v
 
 
