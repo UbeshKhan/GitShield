@@ -42,6 +42,16 @@ class Settings(BaseSettings):
     delay_threshold_ms: int = 200
     dup_threshold_pct: float = 0.05
 
+    # Disappearance detection thresholds (CP-14; additive — new env vars,
+    # the frozen fields above are unchanged).
+    silence_threshold_minutes: float = 15.0
+    recent_window_minutes: float = 10.0
+    baseline_window_minutes: float = 60.0
+    volume_drop_threshold_pct: float = 0.5
+    min_baseline_events: int = 20
+    intermittent_min_gaps: int = 3
+    intermittent_min_gap_minutes: float = 2.0
+
     # Storage (Alembic is the only migration path, matrix A2).
     database_url: str = ""
 

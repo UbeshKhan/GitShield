@@ -6,6 +6,7 @@ import IncidentList from '../components/IncidentList'
 import PipelineHealth from '../components/PipelineHealth'
 import SimulatorPanel from '../components/SimulatorPanel'
 import { Disconnected } from '../components/StateViews'
+import MissingSourcesSection from '../components/MissingSourcesSection'
 import {
   getCollectors,
   getDashboardSummary,
@@ -143,6 +144,7 @@ export default function LogSecurityPage() {
             </div>
           ) : incidents.data ? (
             <>
+              <MissingSourcesSection incidents={incidents.data} selectedId={selectedId} onSelect={setSelectedId} />
               <IncidentList incidents={incidents.data} selectedId={selectedId} onSelect={setSelectedId} />
               {selectedId && detail.data && (
                 <IncidentDetail detail={detail.data} apiKey={apiKey} />
