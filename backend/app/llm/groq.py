@@ -6,6 +6,7 @@ directly with :mod:`httpx` so no OpenAI SDK is required.
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -60,7 +61,10 @@ class GroqProvider(LLMProvider):
         if resp.status_code >= 400:
             raise LLMError(f"groq API error {resp.status_code}: {resp.text[:300]}")
 
-        payload = resp.json()
+        try:
+            payload = resp.json()
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise LLMError(f"groq returned malformed JSON: {exc}") from exc
         try:
             choice = payload["choices"][0]
         except (KeyError, IndexError, TypeError) as exc:

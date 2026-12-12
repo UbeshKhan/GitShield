@@ -8,6 +8,7 @@ functional offline; :mod:`gemini` and :mod:`groq` use lightweight
 Architecture adapted from the Apache-2.0 devops-incident-agent project.
 """
 
+from .adaption import AdaptionProvider
 from .base import LLMError, LLMProvider, LLMResult
 from .factory import available_providers, build_provider
 from .gemini import GeminiProvider
@@ -21,6 +22,7 @@ __all__ = [
     "GeminiProvider",
     "GroqProvider",
     "MockProvider",
+    "AdaptionProvider",
     "build_provider",
     "available_providers",
 ]

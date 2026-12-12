@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 
 from ..config import Settings, get_settings
+from .adaption import AdaptionProvider
 from .base import LLMProvider
 from .gemini import GeminiProvider
 from .groq import GroqProvider
@@ -33,7 +34,7 @@ def build_provider(settings: Settings | None = None, name: str | None = None) ->
     settings = settings or get_settings()
     provider_name = (name or settings.effective_provider()).lower()
 
-    known = {"gemini", "groq", "mock"}
+    known = {"gemini", "groq", "mock", "adaption"}
     if provider_name not in known:
         raise ValueError(f"Unknown AI provider {provider_name!r}; expected one of {sorted(known)}")
     model = settings.resolved_model(provider_name)
@@ -51,15 +52,24 @@ def build_provider(settings: Settings | None = None, name: str | None = None) ->
             api_key=key,
             model=model,
             base_url=settings.gemini_base_url,
+            timeout=settings.llm_timeout,
+        )
+    if provider_name == "adaption":
+        return AdaptionProvider(
+            api_key=key,
+            model=model,
+            base_url=settings.adaption_base_url,
+            timeout=settings.llm_timeout,
         )
     # provider_name == "groq"
     return GroqProvider(
         api_key=key,
         model=model,
         base_url=settings.groq_base_url,
+        timeout=settings.llm_timeout,
     )
 
 
 def available_providers() -> list[str]:
     """All provider names the factory knows about."""
-    return ["gemini", "groq", "mock"]
+    return ["gemini", "groq", "mock", "adaption"]
