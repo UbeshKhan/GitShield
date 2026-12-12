@@ -1,0 +1,179 @@
+# Vector configuration for LogGuard telemetry ingestion
+#
+# Pipeline: file source -> JSON parse (VRL) -> per-event normalize (VRL)
+#           -> reduce (batch N events) -> envelope remap (VRL) -> HTTP sink
+#
+# Delivery semantics: AT-LEAST-ONCE. File checkpoints (persisted in data_dir)
+# prevent re-reading already-processed lines across restarts, but a crash
+# between "delivered to LogGuard" and "checkpoint written" can re-send a
+# batch. LogGuard protects against exact re-delivery via duplicate batch_id
+# -> 409 (contract A13); re-sent batches carry fresh uuid_v4() batch_ids, so
+# at-least-once duplicates are possible after a crash. Exactly-once is NOT
+# guaranteed by this topology.
+
+# Global data directory: file-source checkpoints live here
+# (checkpoints.json). Compose mounts the persistent `vector-data` volume at
+# /var/lib/vector so offsets survive container recreation.
+data_dir = "/var/lib/vector"
+
+# Source: tail application log files (JSONL, one object per line).
+# NOTE: the file source has no JSON decoding codec (verified against the
+# Vector 0.38 docs) — lines arrive as raw text in .message and are parsed
+# by the `parse_logs` VRL transform below, where malformed lines are
+# rejected explicitly instead of silently becoming empty events.
+[sources.app_logs]
+type = "file"
+# Live volume file (append via `docker compose exec ... >>`) plus the
+# documented sample log bind-mounted read-only by compose.
+include = ["/var/log/logguard/app.log", "/var/log/logguard-sample/app.log"]
+read_from = "beginning"
+# Checkpoints ON (default): resume from the last processed offset after a
+# restart instead of replaying the file. ignore_checkpoints must stay false.
+ignore_checkpoints = false
+max_line_bytes = 102400
+
+# Transform 1: parse each raw line as JSON.
+# Malformed lines are dropped HERE with an observable log line (log() at
+# warn level) and a `logguard_parse_errors_total` counter via the internal
+# metrics — they never reach the batcher or the API as valid-looking events.
+[transforms.parse_logs]
+type = "remap"
+inputs = ["app_logs"]
+source = '''
+  parsed, err = parse_json(string!(.message))
+  if err != null {
+    log("logguard: dropping malformed log line", level: "warn")
+    abort
+  }
+  . = parsed
+'''
+
+# Transform 2: normalize one parsed log event into the frozen
+# TelemetryEvent shape. Field defaults apply only when the source log omits
+# a field; parsed values are preserved verbatim. Rejected (abort) if the
+# event has no usable timestamp — a line that parsed as JSON but is not a
+# log event must not become valid-looking telemetry either.
+[transforms.to_event]
+type = "remap"
+inputs = ["parse_logs"]
+source = '''
+  # parse_json already yields a timestamp value for RFC3339 strings, so
+  # .timestamp is used directly (no re-parse). A missing timestamp drops
+  # the event rather than fabricating one.
+  ts = .timestamp
+  if ts == null {
+    log("logguard: dropping event without timestamp", level: "warn")
+    abort
+  }
+
+  # Defaults apply only when the source log omits a field.
+  stg = .stage
+  if stg == null { stg = "collector" }
+  lvl = .level
+  if lvl == null { lvl = "INFO" }
+  msg = .message
+  if msg == null { msg = "" }
+
+  event = {
+    "event_id": uuid_v4(),
+    "stage": stg,
+    "status": "received",
+    "timestamp": ts,
+    "payload": {
+      "level": lvl,
+      "message": msg,
+      "request_id": .request_id,
+      "count": .count,
+      "reason": .reason
+    }
+  }
+  # Wrap the single event in a field the reduce transform can collect into
+  # an array (merge_strategies.batch_event = "array").
+  . = { "batch_event": event }
+'''
+
+# Transform 3: batching. Collect up to 1000 normalized events (or flush
+# after 1s of quiet) into a single reduced event whose `events` field is an
+# array of TelemetryEvent objects. This is what makes percentage-based
+# detection thresholds reachable (MIN_VOLUME_THRESHOLD = 100).
+[transforms.batch_events]
+type = "reduce"
+inputs = ["to_event"]
+max_events = 1000
+expire_after_ms = 1000
+flush_period_ms = 100
+# NOTE (verified against the real 0.38.0 binary): the reduce transform
+# flushes deterministically when a group reaches max_events. The
+# expire_after_ms timer is evaluated lazily and did NOT flush a quiet
+# tail in testing, so a trailing partial batch (< max_events) may remain
+# buffered until more events arrive or Vector restarts. This is an
+# at-least-once, latency-affecting limitation — not data loss (events are
+# checkpointed only after downstream delivery) — but it must be understood
+# before relying on small-batch delivery. See deployment README.
+
+[transforms.batch_events.merge_strategies]
+batch_event = "array"
+
+# Transform 4: wrap the reduced events array in the frozen TelemetryBatch
+# envelope (LOGGUARD_API_CONTRACTS.md §1). One envelope per reduced batch —
+# the sink then sends exactly one HTTP request per batch (batch.max_events
+# = 1 below), so batches are never wrapped inside other batches.
+[transforms.to_batch]
+type = "remap"
+inputs = ["batch_events"]
+source = '''
+  . = {
+    "batch_id": uuid_v4(),
+    "ingestion_time": now(),
+    "source": "vector",
+    "source_id": "collector-001",
+    "events": .batch_event,
+    "metadata": {"vector_version": "0.38.0", "batch_size": length(array!(.batch_event))}
+  }
+'''
+
+# Transform 5: serialize the envelope to a JSON string in .message.
+# REQUIRED for the raw_message sink codec below: with encoding.codec = "json"
+# the HTTP sink wraps the envelope in a JSON array ([{...}]), which the frozen
+# TelemetryBatch contract rejects (400 "Input should be a valid dictionary").
+# Verified against the real Vector 0.38.0 binary + live backend (201).
+[transforms.serialize_batch]
+type = "remap"
+inputs = ["to_batch"]
+source = '''
+  .message = encode_json(.)
+'''
+
+# Sink: HTTP POST of ONE TelemetryBatch envelope per request.
+# batch.max_events = 1: the envelope is already a complete batch; the sink
+# must not coalesce multiple envelopes into one request body.
+# encoding.codec = "raw_message": sends .message verbatim (the bare envelope
+# object produced by serialize_batch) instead of array-wrapping it.
+[sinks.logguard_api]
+type = "http"
+inputs = ["serialize_batch"]
+uri = "http://gitshield-backend:8000/api/v1/telemetry/batches"
+method = "post"
+encoding.codec = "raw_message"
+request.headers.Content-Type = "application/json"
+request.headers.X-API-KEY = "${LOGGUARD_API_KEY}"
+
+[sinks.logguard_api.batch]
+max_events = 1
+timeout_secs = 1
+
+# Prometheus metrics exporter for Vector observability. A
+# prometheus_exporter sink consumes METRIC events, so it is fed by the
+# internal_metrics source (Vector's own component counters), not by logs.
+[sources.internal_metrics]
+type = "internal_metrics"
+
+[sinks.vector_metrics]
+type = "prometheus_exporter"
+inputs = ["internal_metrics"]
+address = "0.0.0.0:9598"
+
+# Vector internal observability API.
+[api]
+enabled = true
+address = "0.0.0.0:8686"

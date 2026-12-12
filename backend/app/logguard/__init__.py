@@ -1,0 +1,1 @@
+"""LogGuard backend application package."""

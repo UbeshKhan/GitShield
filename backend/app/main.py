@@ -7,17 +7,75 @@ Start the server with::
 
 from __future__ import annotations
 
+import time
+from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from . import __app_name__, __version__
 from .api.routes import analysis, github, health, reports
 from .config import get_settings
+from .logguard.main import build_router as build_logguard_router
 from .storage import init_db
 from .utils.file_filter import SUPPORTED_SOURCE_EXTENSIONS
 from .utils.logging import configure_logging
+
+
+class RateLimitMiddleware(BaseHTTPMiddleware):
+    """Simple in-memory per-IP rate limiter.
+
+    Applies to all POST requests. Configured via Settings.rate_limit_per_minute.
+    When the limit is 0, rate limiting is disabled.
+    """
+
+    def __init__(self, app: Any, max_per_minute: int = 10) -> None:
+        super().__init__(app)
+        self.max_per_minute = max_per_minute
+        self._hits: dict[str, list[float]] = defaultdict(list)
+
+    async def dispatch(self, request: Request, call_next: Any) -> Response:
+        # Only enforce on POST requests when rate limiting is enabled.
+        if self.max_per_minute <= 0 or request.method != "POST":
+            return await call_next(request)
+
+        client_ip = request.client.host if request.client else "unknown"
+        now = time.monotonic()
+
+        # Evict hits older than 60 seconds.
+        self._hits[client_ip] = [t for t in self._hits[client_ip] if now - t < 60]
+
+        if len(self._hits[client_ip]) >= self.max_per_minute:
+            return Response(
+                content='{"detail":"Rate limit exceeded. Try again later."}',
+                status_code=429,
+                media_type="application/json",
+                headers={"Retry-After": "60"},
+            )
+
+        self._hits[client_ip].append(now)
+        return await call_next(request)
+
+
+class RequestBodySizeMiddleware(BaseHTTPMiddleware):
+    """Rejects requests with body larger than the configured limit."""
+
+    def __init__(self, app: Any, max_bytes: int = 1_048_576) -> None:
+        super().__init__(app)
+        self.max_bytes = max_bytes
+
+    async def dispatch(self, request: Request, call_next: Any) -> Response:
+        content_length = int(request.headers.get("Content-Length", 0))
+        if content_length > self.max_bytes:
+            return Response(
+                content='{"detail":"Request body too large"}',
+                status_code=413,
+                media_type="application/json",
+            )
+        return await call_next(request)
 
 
 def _ensure_dirs() -> None:
@@ -33,6 +91,21 @@ def create_app() -> FastAPI:
     _ensure_dirs()
     init_db()
 
+    # LogGuard feature schema + default pipeline (idempotent; no-op when the
+    # tables already exist). Imported lazily so a missing optional dependency
+    # can never break the core GitShield app at import time.
+    try:
+        from .logguard.main import init_logguard_db
+
+        init_logguard_db()
+    except Exception:  # noqa: BLE001 - LogGuard is additive; never break GitShield
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "LogGuard DB initialization failed; /api/v1 endpoints may be unavailable",
+            exc_info=True,
+        )
+
     app = FastAPI(
         title=__app_name__,
         version=__version__,
@@ -42,6 +115,10 @@ def create_app() -> FastAPI:
             "and produces a prioritized report. Nothing is modified or pushed."
         ),
     )
+
+    # Middleware (outermost first).
+    app.add_middleware(RequestBodySizeMiddleware, max_bytes=settings.max_request_body_bytes)
+    app.add_middleware(RateLimitMiddleware, max_per_minute=settings.rate_limit_per_minute)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_cors_origins(),
@@ -54,6 +131,13 @@ def create_app() -> FastAPI:
     app.include_router(github.router, prefix="/github", tags=["github"])
     app.include_router(analysis.router, prefix="/analysis", tags=["analysis"])
     app.include_router(reports.router, prefix="/reports", tags=["reports"])
+
+    # LogGuard (log security) feature — mounted under /api/v1 with its frozen
+    # contracts unchanged. Lazily initializes its own schema/pipeline on the
+    # first request via the module-level default factory (see
+    # app/logguard/api/dependencies.py:get_db), so no startup hook is needed
+    # here and existing GitShield behavior is untouched.
+    app.include_router(build_logguard_router())
 
     @app.get("/", include_in_schema=False)
     def root() -> dict:

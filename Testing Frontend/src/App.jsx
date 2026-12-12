@@ -6,6 +6,7 @@ import AnalysisProgress from './pages/AnalysisProgress.jsx'
 import Findings from './pages/Findings.jsx'
 import Reports from './pages/Reports.jsx'
 import Settings from './pages/Settings.jsx'
+import LogSecurity from './features/log-security/pages/LogSecurity.jsx'
 
 export default function App() {
   return (
@@ -16,6 +17,7 @@ export default function App() {
         <Route path="analysis/:analysisId" element={<AnalysisProgress />} />
         <Route path="findings" element={<Findings />} />
         <Route path="reports" element={<Reports />} />
+        <Route path="log-security" element={<LogSecurity />} />
         <Route path="settings" element={<Settings />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

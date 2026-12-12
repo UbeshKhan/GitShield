@@ -5,6 +5,7 @@ import {
   SearchCode,
   Bug,
   FileText,
+  ScrollText,
   Settings,
 } from 'lucide-react'
 
@@ -14,6 +15,7 @@ const ITEMS = [
   { to: '/analysis/new', label: 'Analyze Repository', icon: SearchCode },
   { to: '/findings', label: 'Findings', icon: Bug },
   { to: '/reports', label: 'Reports', icon: FileText },
+  { to: '/log-security', label: 'Log Security', icon: ScrollText },
   { to: '/settings', label: 'Settings', icon: Settings },
 ]
 

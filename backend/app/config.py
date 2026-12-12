@@ -14,21 +14,69 @@ import re
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 #: Allowed AI provider identifiers.
-AIProviderName = Literal["gemini", "groq", "mock"]
+AIProviderName = Literal["gemini", "groq", "mock", "adaption"]
 
 #: Default model per provider, used when no explicit model is configured.
 DEFAULT_MODELS: dict[str, str] = {
     "gemini": "gemini-2.0-flash",
     "groq": "llama-3.3-70b-versatile",
+    "adaption": "deepseek-v4-flash",
     "mock": "mock-heuristic-v1",
 }
 
 #: File-size ceiling used by the mock heuristic provider, in characters.
 MAX_ANALYZE_CHARS = 48_000
+
+
+#: Bare environment-variable names documented in ``.env.example``, the
+#: ``Dockerfile`` and ``docker-compose.yml`` (no ``GITSHIELD_`` prefix).
+#: The ``Settings`` model reads ``GITSHIELD_``-prefixed variables, so the
+#: :func:`_apply_bare_env_fallbacks` step maps each documented bare name to
+#: its prefixed equivalent. This lets a deployment use either convention
+#: without editing the code, and the prefixed form always wins when both
+#: are present (backward compatible).
+_BARE_ENV_FALLBACKS: dict[str, str] = {
+    "APP_ENV": "GITSHIELD_APP_ENV",
+    "DEBUG": "GITSHIELD_DEBUG",
+    "CORS_ORIGINS": "GITSHIELD_CORS_ORIGINS",
+    "AI_PROVIDER": "GITSHIELD_AI_PROVIDER",
+    "AI_MODEL": "GITSHIELD_AI_MODEL",
+    "GEMINI_API_KEY": "GITSHIELD_GEMINI_API_KEY",
+    "GEMINI_MODEL": "GITSHIELD_GEMINI_MODEL",
+    "GROQ_API_KEY": "GITSHIELD_GROQ_API_KEY",
+    "GROQ_MODEL": "GITSHIELD_GROQ_MODEL",
+    "ADAPTION_API_KEY": "GITSHIELD_ADAPTION_API_KEY",
+    "ADAPTION_MODEL": "GITSHIELD_ADAPTION_MODEL",
+    "ADAPTION_BASE_URL": "GITSHIELD_ADAPTION_BASE_URL",
+    "GITHUB_TOKEN": "GITSHIELD_GITHUB_TOKEN",
+    "GITHUB_MAX_FILES": "GITSHIELD_GITHUB_MAX_FILES",
+    "GITHUB_MAX_FILE_SIZE_KB": "GITSHIELD_GITHUB_MAX_FILE_SIZE_KB",
+    "DATABASE_PATH": "GITSHIELD_DATABASE_PATH",
+    "REPORTS_DIR": "GITSHIELD_REPORTS_DIR",
+    "API_AUTH_KEY": "GITSHIELD_API_AUTH_KEY",
+}
+
+
+def _apply_bare_env_fallbacks() -> None:
+    """Expose documented bare env names to the ``GITSHIELD_``-prefixed model.
+
+    For each bare name that is set in the environment and whose ``GITSHIELD_``
+    equivalent is *not* already set, copy the bare value into the prefixed
+    variable. Idempotent and additive: it never clears or overrides an
+    explicitly prefixed value.
+    """
+    import os
+
+    for bare, prefixed in _BARE_ENV_FALLBACKS.items():
+        if prefixed in os.environ:
+            continue  # explicit prefixed value always wins
+        bare_val = os.environ.get(bare)
+        if bare_val:
+            os.environ[prefixed] = bare_val
 
 
 class Settings(BaseSettings):
@@ -39,6 +87,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
+        env_prefix="GITSHIELD_",
     )
 
     # ---- App ----
@@ -62,6 +111,13 @@ class Settings(BaseSettings):
     #: Endpoint overrides (mainly useful in tests and air-gapped setups).
     gemini_base_url: str = "https://generativelanguage.googleapis.com"
     groq_base_url: str = "https://api.groq.com/openai/v1"
+    adaption_api_key: str | None = None
+    adaption_model: str = DEFAULT_MODELS["adaption"]
+    adaption_base_url: str = "https://api.prod.adaptionlabs.ai"
+    #: Request timeout (seconds) applied to LLM provider HTTP calls.
+    llm_timeout: float = 60.0
+    #: Maximum number of analyses that may run concurrently.
+    max_concurrent_analyses: int = 1
 
     # ---- GitHub ----
     github_token: str | None = None
@@ -74,12 +130,58 @@ class Settings(BaseSettings):
     database_path: str = "data/gitshield.db"
     reports_dir: str = "reports"
 
+    # ---- Auth ----
+    #: API key required for write/sensitive endpoints. When empty, auth is disabled.
+    api_auth_key: str | None = None
+
+    # ---- Rate limiting ----
+    #: Max requests per minute for POST /analysis/start (0 disables).
+    rate_limit_per_minute: int = 10
+    #: Max request body size in bytes (default 1 MB).
+    max_request_body_bytes: int = 1_048_576
+
+    # ---- Code intelligence ----
+    #: Maximum number of files to index for symbol extraction.
+    code_intel_max_files: int = 150
+    #: Number of lines of context before/after a target line.
+    code_intel_context_lines: int = 5
+    #: Maximum characters for a single context block in prompts.
+    code_intel_max_context_chars: int = 6000
+    #: Enable the code intelligence layer (set false to disable entirely).
+    code_intel_enabled: bool = True
+
+    # ---- GitHub retry ----
+    #: Max retry attempts for transient GitHub API failures.
+    github_max_retries: int = 3
+
+    @field_validator("database_path", "reports_dir")
+    @classmethod
+    def _validate_path(cls, v: str, info) -> str:
+        """Reject path traversal in configurable file paths."""
+        import os
+        from pathlib import PurePosixPath, PureWindowsPath
+
+        # Normalize and reject any path that resolves to a parent directory.
+        resolved = os.path.normpath(v)
+        for part in PurePosixPath(resolved).parts + PureWindowsPath(resolved).parts:
+            if part == "..":
+                raise ValueError(f"{info.field_name}: path traversal '..' is not allowed")
+        # Also reject absolute paths that reference system directories.
+        if os.path.isabs(resolved):
+            if re.match(r"^(C:\\Windows|/etc|/usr|/bin)", resolved):
+                raise ValueError(f"{info.field_name}: system path not allowed")
+        return v
+
     # ------------------------------------------------------------------ #
     # Derived helpers
     # ------------------------------------------------------------------ #
     def api_key_for(self, provider: str) -> str | None:
         """Return the API key for ``provider`` (or ``None``)."""
-        return {"gemini": self.gemini_api_key, "groq": self.groq_api_key}.get(provider)
+        return {
+            "gemini": self.gemini_api_key,
+            "groq": self.groq_api_key,
+            "adaption": self.adaption_api_key,
+        }.get(provider)
 
     def resolved_model(self, provider: str | None = None) -> str:
         """Return the concrete model to use for the effective provider."""
@@ -90,6 +192,8 @@ class Settings(BaseSettings):
             return self.gemini_model
         if eff == "groq":
             return self.groq_model
+        if eff == "adaption":
+            return self.adaption_model
         return DEFAULT_MODELS["mock"]
 
     def effective_provider(self) -> str:
@@ -112,6 +216,7 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     """Return a cached Settings instance."""
+    _apply_bare_env_fallbacks()
     return Settings()
 
 
