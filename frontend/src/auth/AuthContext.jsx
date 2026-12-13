@@ -12,6 +12,9 @@ import { isSupabaseConfigured, supabase } from '../services/supabase.js'
  */
 const AuthContext = createContext(null)
 
+export const DUPLICATE_ACCOUNT_MESSAGE =
+  'An account with this email already exists. Please sign in instead.'
+
 function profileFromSession(session) {
   const user = session?.user
   if (!user) return null
@@ -22,8 +25,8 @@ function profileFromSession(session) {
 
 function friendlyAuthError(error) {
   const message = error?.message || 'Authentication failed.'
-  if (/already registered|already exists/i.test(message)) {
-    return 'An account with this email already exists.'
+  if (/already registered|already exists|already been registered/i.test(message)) {
+    return DUPLICATE_ACCOUNT_MESSAGE
   }
   if (/invalid login credentials/i.test(message)) {
     return 'Invalid email or password.'
@@ -115,20 +118,47 @@ export function AuthProvider({ children }) {
   const signUp = useCallback(
     async ({ name, email, password }) => {
       if (!supabase) throw new Error('Supabase is not configured.')
+      const cleanEmail = email.trim()
       const { data, error } = await supabase.auth.signUp({
-        email: email.trim(),
+        email: cleanEmail,
         password,
         options: { data: { name: name.trim() } },
       })
       if (error) throw new Error(friendlyAuthError(error))
-      if (!data.session) {
-        // Email confirmation is enabled in the Supabase project.
-        return { needsConfirmation: true, user: null }
+
+      const user = data?.user || null
+      // Supabase hides an existing account: it returns a user with no
+      // identities and no session instead of an error, so the caller must not
+      // report success. The same answer covers verified and unverified
+      // accounts; the signup page offers a resend flow for the unverified one.
+      if (user && Array.isArray(user.identities) && user.identities.length === 0) {
+        return { status: 'duplicate', email: cleanEmail, user: null }
       }
-      return applySession(data.session)
+
+      if (!data.session) {
+        // Email confirmation is enabled in the Supabase project: a new account
+        // was created and needs the confirmation link.
+        return { status: 'confirmation-required', email: cleanEmail, user }
+      }
+      applySession(data.session)
+      return { status: 'signed-in', email: cleanEmail, session: data.session }
     },
     [applySession],
   )
+
+  const resendConfirmation = useCallback(async (email) => {
+    if (!supabase) throw new Error('Supabase is not configured.')
+    const { error } = await supabase.auth.resend({ type: 'signup', email: email.trim() })
+    if (error) {
+      const message = error.message || ''
+      // A verified account has nothing to resend.
+      if (/already confirmed|already been confirmed|already verified/i.test(message)) {
+        return { status: 'already-confirmed', email: email.trim() }
+      }
+      throw new Error(message || 'Could not send the verification email. Try again.')
+    }
+    return { status: 'sent', email: email.trim() }
+  }, [])
 
   const signOut = useCallback(async () => {
     try {
@@ -150,12 +180,13 @@ export function AuthProvider({ children }) {
       ...state,
       signIn,
       signUp,
+      resendConfirmation,
       signOut,
       refresh,
       getAccessToken,
       api,
     }),
-    [state, signIn, signUp, signOut, refresh, getAccessToken],
+    [state, signIn, signUp, resendConfirmation, signOut, refresh, getAccessToken],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

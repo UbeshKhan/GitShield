@@ -118,6 +118,59 @@
   line-height: 1.55;
 }
 
+/* Successful registration: green background, border and readable text. */
+.gs-auth-success {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 20px;
+  padding: 10px 12px;
+  border: 1px solid rgba(0, 255, 136, 0.35);
+  background: rgba(0, 255, 136, 0.08);
+  color: #7df0b6;
+  font-family: var(--gs-mono);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+/* Informational message (for example, a resend result): neutral amber. */
+.gs-auth-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 20px;
+  padding: 10px 12px;
+  border: 1px solid rgba(245, 196, 81, 0.35);
+  background: var(--gs-warn-soft);
+  color: var(--gs-warn);
+  font-family: var(--gs-mono);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.gs-auth-alert-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.gs-auth-inline-action {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.gs-auth-inline-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
 .gs-auth-form {
   display: flex;
   flex-direction: column;

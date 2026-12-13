@@ -29,6 +29,7 @@ const supa = vi.hoisted(() => {
       }),
       signInWithPassword: vi.fn(),
       signUp: vi.fn(),
+      resend: vi.fn(),
       signOut: vi.fn(async () => ({ error: null })),
       refreshSession: vi.fn(async () => ({ data: { session: state.session }, error: null })),
     },
@@ -129,6 +130,7 @@ beforeEach(() => {
     data: { session: supa.makeSession('u2', 'New User', 'new@example.com'), user: null },
     error: null,
   })
+  supa.client.auth.resend.mockResolvedValue({ data: {}, error: null })
   api.api.getSettings.mockResolvedValue({
     ai_provider: 'mock',
     ai_model: 'mock-1',
@@ -370,6 +372,107 @@ describe('authentication', () => {
     await user.click(screen.getByRole('button', { name: /create account/i }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/already exists/i)
+  })
+
+  it('shows a green notice, not an error, when confirmation is required for a new email', async () => {
+    const user = userEvent.setup()
+    supa.state.session = null
+    supa.client.auth.signUp.mockResolvedValue({
+      data: {
+        session: null,
+        user: { id: 'u3', email: 'fresh@example.com', identities: [{ id: 'i1' }] },
+      },
+      error: null,
+    })
+    renderAt('/signup')
+
+    await user.type(await screen.findByLabelText(/^name$/i), 'Fresh User')
+    await user.type(screen.getByLabelText(/^email$/i), 'fresh@example.com')
+    await user.type(screen.getByLabelText(/^password$/i), 'correct-horse-9')
+    await user.type(screen.getByLabelText(/confirm password/i), 'correct-horse-9')
+    await user.click(screen.getByRole('button', { name: /create account/i }))
+
+    const notice = await screen.findByRole('status')
+    expect(notice).toHaveClass('gs-auth-success')
+    expect(notice).toHaveTextContent(
+      'Account created. Check your email to confirm it, then sign in.',
+    )
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /security operations/i })).not.toBeInTheDocument()
+  })
+
+  it('does not report success when Supabase returns an existing account without identities', async () => {
+    const user = userEvent.setup()
+    supa.state.session = null
+    supa.client.auth.signUp.mockResolvedValue({
+      data: { session: null, user: { id: '', email: 'used@example.com', identities: [] } },
+      error: null,
+    })
+    renderAt('/signup')
+
+    await user.type(await screen.findByLabelText(/^name$/i), 'Used User')
+    await user.type(screen.getByLabelText(/^email$/i), 'used@example.com')
+    await user.type(screen.getByLabelText(/^password$/i), 'correct-horse-9')
+    await user.type(screen.getByLabelText(/confirm password/i), 'correct-horse-9')
+    await user.click(screen.getByRole('button', { name: /create account/i }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveClass('gs-auth-error')
+    expect(alert).toHaveTextContent(
+      'An account with this email already exists. Please sign in instead.',
+    )
+    expect(screen.queryByText(/account created/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /start with gitshield/i })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /security operations/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /resend verification email/i })).toBeInTheDocument()
+  })
+
+  it('resends the verification email for an existing unverified account', async () => {
+    const user = userEvent.setup()
+    supa.state.session = null
+    supa.client.auth.signUp.mockResolvedValue({
+      data: { session: null, user: { id: '', email: 'unverified@example.com', identities: [] } },
+      error: null,
+    })
+    renderAt('/signup')
+
+    await user.type(await screen.findByLabelText(/^name$/i), 'Unverified User')
+    await user.type(screen.getByLabelText(/^email$/i), 'unverified@example.com')
+    await user.type(screen.getByLabelText(/^password$/i), 'correct-horse-9')
+    await user.type(screen.getByLabelText(/confirm password/i), 'correct-horse-9')
+    await user.click(screen.getByRole('button', { name: /create account/i }))
+
+    await user.click(await screen.findByRole('button', { name: /resend verification email/i }))
+
+    expect(await screen.findByText(/verification email sent to unverified@example.com/i)).toBeInTheDocument()
+    expect(supa.client.auth.resend).toHaveBeenCalledWith({
+      type: 'signup',
+      email: 'unverified@example.com',
+    })
+  })
+
+  it('says an existing account is already verified when resend is refused', async () => {
+    const user = userEvent.setup()
+    supa.state.session = null
+    supa.client.auth.signUp.mockResolvedValue({
+      data: { session: null, user: { id: '', email: 'verified@example.com', identities: [] } },
+      error: null,
+    })
+    supa.client.auth.resend.mockResolvedValue({
+      data: {},
+      error: { message: 'User already confirmed' },
+    })
+    renderAt('/signup')
+
+    await user.type(await screen.findByLabelText(/^name$/i), 'Verified User')
+    await user.type(screen.getByLabelText(/^email$/i), 'verified@example.com')
+    await user.type(screen.getByLabelText(/^password$/i), 'correct-horse-9')
+    await user.type(screen.getByLabelText(/confirm password/i), 'correct-horse-9')
+    await user.click(screen.getByRole('button', { name: /create account/i }))
+
+    await user.click(await screen.findByRole('button', { name: /resend verification email/i }))
+
+    expect(await screen.findByText(/already verified\. Sign in instead\./i)).toBeInTheDocument()
   })
 
   it('shows the signed-in user name in the header', async () => {

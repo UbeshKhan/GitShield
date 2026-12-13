@@ -83,7 +83,9 @@ def register_user(db: Database, *, name: str, email: str, password: str) -> dict
     """Create a user; reject duplicate email addresses."""
     clean_name, clean_email = validate_registration(name, email, password)
     if db.get_user_by_email(clean_email):
-        raise AuthError("An account with this email already exists", status=409)
+        raise AuthError(
+            "An account with this email already exists. Please sign in instead.", status=409
+        )
     try:
         password_hash = hash_password(password)
     except PasswordTooLong as exc:

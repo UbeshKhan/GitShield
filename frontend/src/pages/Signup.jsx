@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { Loader2, ShieldCheck, TriangleAlert, UserPlus } from 'lucide-react'
-import { useAuth } from '../auth/AuthContext.jsx'
+import { DUPLICATE_ACCOUNT_MESSAGE, useAuth } from '../auth/AuthContext.jsx'
 import '../styles/auth.css'
 
 const MIN_PASSWORD = 8
@@ -13,10 +13,13 @@ const MIN_PASSWORD = 8
  * password. If email confirmation is enabled, the user is asked to check inbox.
  */
 export default function SignupPage() {
-  const { status, authenticated, signUp, error: authError } = useAuth()
+  const { status, authenticated, signUp, resendConfirmation, error: authError } = useAuth()
   const [form, setForm] = useState({ name: '', email: '', password: '', confirm: '' })
   const [error, setError] = useState(null)
   const [notice, setNotice] = useState(null)
+  const [info, setInfo] = useState(null)
+  const [duplicateEmail, setDuplicateEmail] = useState(null)
+  const [resending, setResending] = useState(false)
   const [loading, setLoading] = useState(false)
   const navigate = useNavigate()
 
@@ -51,19 +54,48 @@ export default function SignupPage() {
 
     setLoading(true)
     setError(null)
+    setNotice(null)
+    setInfo(null)
+    setDuplicateEmail(null)
     try {
       const result = await signUp({ name, email, password: form.password })
-      if (result?.needsConfirmation) {
+      if (result?.status === 'duplicate') {
+        // Supabase reports an existing account as a user with no identities.
+        setError(DUPLICATE_ACCOUNT_MESSAGE)
+        setDuplicateEmail(result.email || email)
+        return
+      }
+      if (result?.status === 'confirmation-required') {
         setNotice('Account created. Check your email to confirm it, then sign in.')
         setForm({ name: '', email: '', password: '', confirm: '' })
         return
       }
-      navigate('/dashboard', { replace: true })
+      if (result?.status === 'signed-in') {
+        navigate('/dashboard', { replace: true })
+      }
     } catch (err) {
       setError(err?.message || 'Could not create the account. Try again.')
     } finally {
       setLoading(false)
       setForm((prev) => ({ ...prev, password: '', confirm: '' }))
+    }
+  }
+
+  async function handleResend() {
+    if (!duplicateEmail) return
+    setResending(true)
+    setInfo(null)
+    try {
+      const result = await resendConfirmation(duplicateEmail)
+      if (result?.status === 'already-confirmed') {
+        setInfo(`The account for ${duplicateEmail} is already verified. Sign in instead.`)
+      } else {
+        setInfo(`Verification email sent to ${duplicateEmail}. Check your inbox to confirm it.`)
+      }
+    } catch (err) {
+      setError(err?.message || 'Could not send the verification email. Try again.')
+    } finally {
+      setResending(false)
     }
   }
 
@@ -92,16 +124,35 @@ export default function SignupPage() {
         </div>
 
         {notice && (
-          <div className="gs-auth-error" role="status">
+          <div className="gs-auth-success" role="status">
             <ShieldCheck size={15} aria-hidden="true" />
             <span>{notice}</span>
+          </div>
+        )}
+
+        {info && (
+          <div className="gs-auth-info" role="status">
+            <ShieldCheck size={15} aria-hidden="true" />
+            <span>{info}</span>
           </div>
         )}
 
         {(error || authError) && (
           <div className="gs-auth-error" role="alert">
             <TriangleAlert size={15} aria-hidden="true" />
-            <span>{error || authError}</span>
+            <div className="gs-auth-alert-body">
+              <span>{error || authError}</span>
+              {duplicateEmail && (
+                <button
+                  type="button"
+                  className="gs-auth-inline-action"
+                  onClick={handleResend}
+                  disabled={resending || loading}
+                >
+                  {resending ? 'Sending verification email…' : 'Resend verification email'}
+                </button>
+              )}
+            </div>
           </div>
         )}
 
