@@ -13,7 +13,7 @@ from ...schemas import (
 )
 from ...services import UNKNOWN_FACTORS, SCORING_NOTES, prioritize_findings
 from ...storage import ReportStore
-from ..dependencies import get_report_store, require_auth
+from ..dependencies import get_report_store, require_user
 
 router = APIRouter()
 
@@ -35,10 +35,10 @@ def _to_entry(row: dict, total: int = 0, top: str | None = None) -> ReportListEn
 def list_reports(
     repository: str | None = None,
     store: ReportStore = Depends(get_report_store),
-    _auth: str = Depends(require_auth),
+    user: dict = Depends(require_user),
 ) -> list[ReportListEntry]:
-    """List generated reports, most recent first."""
-    rows = store.list(repository=repository)
+    """List the current user's reports, most recent first."""
+    rows = store.list(repository=repository, user_id=user["id"])
     entries: list[ReportListEntry] = []
     for r in rows:
         full = store.get(r["id"])
@@ -55,10 +55,10 @@ def list_reports(
 def get_report(
     report_id: str,
     store: ReportStore = Depends(get_report_store),
-    _auth: str = Depends(require_auth),
+    user: dict = Depends(require_user),
 ) -> ReportOut:
-    """Fetch a full report by id."""
-    raw = store.get(report_id)
+    """Fetch a full report by id (owner only; others get 404)."""
+    raw = store.get(report_id, user_id=user["id"])
     if raw is None:
         raise HTTPException(status_code=404, detail=f"report {report_id!r} not found")
     # Re-hydrate via the model so we get a validated ReportOut.
@@ -85,7 +85,7 @@ def get_report(
 def get_report_priority(
     report_id: str,
     store: ReportStore = Depends(get_report_store),
-    _auth: str = Depends(require_auth),
+    user: dict = Depends(require_user),
 ) -> PrioritizationOut:
     """Security-informed prioritization of a report's findings (CP-17).
 
@@ -94,7 +94,7 @@ def get_report_priority(
     factors GitShield does *not* know (exploit availability, reachability,
     CVSS, deployment exposure) — recorded, not invented.
     """
-    raw = store.get(report_id)
+    raw = store.get(report_id, user_id=user["id"])
     if raw is None:
         raise HTTPException(status_code=404, detail=f"report {report_id!r} not found")
     report = store.to_report(raw)

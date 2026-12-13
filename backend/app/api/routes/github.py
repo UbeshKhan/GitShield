@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from ...config import Settings, get_settings, normalize_owner_name
 from ...github_integration import GitHubAPIError, GitHubClient, GitHubRepository
 from ...schemas import BranchOut, GitHubRepoResponse, RepoMetaOut
-from ..dependencies import get_github_client, require_auth
+from ..dependencies import get_github_client, require_user
 
 router = APIRouter()
 
@@ -19,7 +19,7 @@ def repository(
     branch: str | None = Query(default=None, max_length=200),
     client: GitHubClient = Depends(get_github_client),
     settings: Settings = Depends(get_settings),
-    _auth: str = Depends(require_auth),
+    _user: dict = Depends(require_user),
 ) -> GitHubRepoResponse:
     """Fetch repository metadata and branch list.
 

@@ -114,7 +114,7 @@ class StorageRepository:
         return {stage: int(count) for stage, count in rows}
 
     # -- incidents (CP-3: detection persistence) ---------------------------
-    def save_incident(self, incident: Incident) -> IncidentRow:
+    def save_incident(self, incident: Incident, owner_id: str | None = None) -> IncidentRow:
         """Persist an incident and its evidence (blueprint §3)."""
         row = IncidentRow(
             id=uuid_hex(incident.id),
@@ -124,6 +124,7 @@ class StorageRepository:
             status=incident.status,
             priority=incident.priority,
             created_by=incident.created_by,
+            owner_id=owner_id,
         )
         for ev in incident.evidence:
             row.evidence.append(

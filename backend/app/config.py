@@ -56,8 +56,13 @@ _BARE_ENV_FALLBACKS: dict[str, str] = {
     "GITHUB_MAX_FILES": "GITSHIELD_GITHUB_MAX_FILES",
     "GITHUB_MAX_FILE_SIZE_KB": "GITSHIELD_GITHUB_MAX_FILE_SIZE_KB",
     "DATABASE_PATH": "GITSHIELD_DATABASE_PATH",
+    "DATABASE_URL": "GITSHIELD_DATABASE_URL",
     "REPORTS_DIR": "GITSHIELD_REPORTS_DIR",
     "API_AUTH_KEY": "GITSHIELD_API_AUTH_KEY",
+    "SUPABASE_URL": "GITSHIELD_SUPABASE_URL",
+    "SUPABASE_ANON_KEY": "GITSHIELD_SUPABASE_ANON_KEY",
+    "SUPABASE_JWT_SECRET": "GITSHIELD_SUPABASE_JWT_SECRET",
+    "SUPABASE_JWT_AUDIENCE": "GITSHIELD_SUPABASE_JWT_AUDIENCE",
 }
 
 
@@ -84,7 +89,10 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(
         env_file=".env",
-        env_file_encoding="utf-8",
+        # ``utf-8-sig`` tolerates a byte-order mark, which Windows editors and
+        # PowerShell's ``Out-File``/``Add-Content`` add to a file. With plain
+        # ``utf-8`` the BOM sticks to the first key name and that key is ignored.
+        env_file_encoding="utf-8-sig",
         extra="ignore",
         case_sensitive=False,
         env_prefix="GITSHIELD_",
@@ -127,11 +135,29 @@ class Settings(BaseSettings):
     github_timeout: float = 20.0
 
     # ---- Storage ----
+    #: SQLite file used when ``database_url`` is not set (local development).
     database_path: str = "data/gitshield.db"
+    #: Full SQLAlchemy-style URL, e.g. a Supabase PostgreSQL connection string.
+    #: When set, it takes precedence over ``database_path``.
+    database_url: str | None = None
     reports_dir: str = "reports"
 
-    # ---- Auth ----
-    #: API key required for write/sensitive endpoints. When empty, auth is disabled.
+    # ---- Supabase Auth ----
+    #: Project URL, e.g. https://abcdefgh.supabase.co. Used for the JWT issuer
+    #: and the JWKS endpoint. The anon key is published; the service-role key
+    #: must never be placed in the frontend.
+    supabase_url: str | None = None
+    supabase_anon_key: str | None = None
+    #: Legacy Supabase JWT signing secret (HS256). Optional: asymmetric keys
+    #: from the project JWKS are preferred and need no secret.
+    supabase_jwt_secret: str | None = None
+    supabase_jwt_audience: str = "authenticated"
+    #: Seconds to cache the project JWKS.
+    supabase_jwks_cache_seconds: int = 600
+
+    # ---- Internal service auth ----
+    #: Shared key for internal LogGuard write endpoints only. It is NOT a
+    #: customer login mechanism.
     api_auth_key: str | None = None
 
     # ---- Rate limiting ----
@@ -204,6 +230,10 @@ class Settings(BaseSettings):
         """
         if self.ai_provider == "mock":
             return "mock"
+        # Adaption is an explicit choice: report it even without a key so the
+        # UI and API show a clear provider error instead of a silent mock run.
+        if self.ai_provider == "adaption":
+            return "adaption"
         if not self.api_key_for(self.ai_provider):
             return "mock"
         return self.ai_provider
@@ -211,6 +241,21 @@ class Settings(BaseSettings):
     def allowed_cors_origins(self) -> list[str]:
         """CORS origins as a list."""
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    def storage_url(self) -> str:
+        """Database URL to open: ``database_url`` wins over the SQLite path."""
+        return self.database_url or self.database_path
+
+    def supabase_issuer(self) -> str | None:
+        """Expected ``iss`` claim for Supabase access tokens."""
+        if not self.supabase_url:
+            return None
+        return self.supabase_url.rstrip("/") + "/auth/v1"
+
+    def supabase_jwks_url(self) -> str | None:
+        """Supabase project JWKS endpoint."""
+        issuer = self.supabase_issuer()
+        return issuer + "/.well-known/jwks.json" if issuer else None
 
 
 @lru_cache

@@ -18,12 +18,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY backend ./backend
 COPY .env.example /app/.env.example
 
-# Create a default data dir for SQLite and reports dir
-RUN mkdir -p data reports
+# Create the reports directory (the database lives in PostgreSQL)
+RUN mkdir -p reports
 
 ENV APP_ENV=production \
-    AI_PROVIDER=mock \
-    DATABASE_PATH=/app/data/gitshield.db
+    AI_PROVIDER=mock
 
 EXPOSE 8000
 

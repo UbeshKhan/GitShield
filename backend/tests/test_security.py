@@ -41,10 +41,12 @@ def app_with_auth(tmp_db_path: str) -> FastAPI:
     """Build a test app with API auth enabled."""
     os.environ["GITSHIELD_DATABASE_PATH"] = tmp_db_path
     os.environ["GITSHIELD_API_AUTH_KEY"] = "test-secret-key"
-    # Clear cached settings
+    # Clear cached settings and force a fresh database for this app.
     import app.config as cfg
+    from app.storage import database as db_module
 
     cfg.get_settings.cache_clear()
+    db_module.init_db(path=tmp_db_path)
     from app.main import create_app
 
     app = create_app()
@@ -57,8 +59,10 @@ def app_no_auth(tmp_db_path: str) -> FastAPI:
     os.environ["GITSHIELD_DATABASE_PATH"] = tmp_db_path
     os.environ.pop("GITSHIELD_API_AUTH_KEY", None)
     import app.config as cfg
+    from app.storage import database as db_module
 
     cfg.get_settings.cache_clear()
+    db_module.init_db(path=tmp_db_path)
     from app.main import create_app
 
     app = create_app()
@@ -80,74 +84,49 @@ def client_no_auth(app_no_auth: FastAPI) -> TestClient:
 # ---------------------------------------------------------------------------
 
 
+from tests.auth_utils import bearer, make_token
+
+
+def _headers() -> dict[str, str]:
+    return bearer(make_token(sub="sec-user", email="sec@example.com", name="Sec User"))
+
+
 class TestAuthentication:
-    def test_missing_key_returns_401(self, client_with_auth: TestClient) -> None:
-        """POST /analysis/start without X-API-KEY returns 401 (frozen contract A14)."""
+    def test_missing_token_returns_401(self, client_with_auth: TestClient) -> None:
+        """Protected endpoints reject a request without an access token."""
         resp = client_with_auth.post(
             "/analysis/start",
             json={"owner": "testorg", "name": "testrepo"},
         )
         assert resp.status_code == 401
-        assert "Missing X-API-KEY header" in resp.json()["detail"]
+        assert "Not authenticated" in resp.json()["detail"]
 
-    def test_invalid_key_returns_403(self, client_with_auth: TestClient) -> None:
-        """POST /analysis/start with wrong key returns 403."""
-        resp = client_with_auth.post(
-            "/analysis/start",
-            json={"owner": "testorg", "name": "testrepo"},
-            headers={"X-API-KEY": "wrong-key"},
-        )
-        assert resp.status_code == 403
-        assert "Invalid" in resp.json()["detail"]
-
-    def test_valid_key_passes(self, client_with_auth: TestClient) -> None:
-        """POST /analysis/start with correct key is accepted."""
-        resp = client_with_auth.post(
-            "/analysis/start",
-            json={"owner": "testorg", "name": "testrepo"},
-            headers={"X-API-KEY": "test-secret-key"},
-        )
-        # Should not be 401/403; may be 202 or 422/500 depending on repo.
-        assert resp.status_code not in (401, 403)
-
-    def test_reports_endpoint_requires_auth(self, client_with_auth: TestClient) -> None:
-        """GET /reports requires a valid API key (401 when missing)."""
-        resp = client_with_auth.get("/reports")
-        assert resp.status_code == 401
-
+    def test_shared_api_key_header_no_longer_authenticates(
+        self, client_with_auth: TestClient
+    ) -> None:
+        """X-API-KEY is not a customer login credential any more."""
         resp = client_with_auth.get("/reports", headers={"X-API-KEY": "test-secret-key"})
+        assert resp.status_code == 401
+
+    def test_valid_token_grants_access(self, client_with_auth: TestClient) -> None:
+        """A signed Supabase access token authorises the request."""
+        resp = client_with_auth.get("/reports", headers=_headers())
         assert resp.status_code == 200
+        assert resp.json() == []
+
+    def test_expired_token_is_rejected(self, client_with_auth: TestClient) -> None:
+        token = make_token(sub="sec-user", email="sec@example.com", expires_in=-30)
+        assert client_with_auth.get("/reports", headers=bearer(token)).status_code == 401
 
     def test_github_endpoint_requires_auth(self, client_with_auth: TestClient) -> None:
-        """GET /github/repository requires a valid API key (401 when missing)."""
+        """GET /github/repository is 401 without a token."""
         resp = client_with_auth.get("/github/repository?owner=test&name=test")
         assert resp.status_code == 401
-
-        resp = client_with_auth.get(
-            "/github/repository?owner=test&name=test",
-            headers={"X-API-KEY": "test-secret-key"},
-        )
-        assert resp.status_code in (
-            200,
-            400,
-            403,
-            404,
-            502,
-        )  # GitHub rate limit or API error.
 
     def test_health_endpoint_no_auth(self, client_with_auth: TestClient) -> None:
         """GET /health is always accessible without auth."""
         resp = client_with_auth.get("/health")
         assert resp.status_code == 200
-
-    def test_no_auth_mode_allows_open_access(self, client_no_auth: TestClient) -> None:
-        """When api_auth_key is not set, authentication is disabled (auto_error=True)."""
-        resp = client_no_auth.post(
-            "/analysis/start",
-            json={"owner": "testorg", "name": "testrepo"},
-        )
-        # In no-auth mode require_auth short-circuits before checking the header.
-        assert resp.status_code == 202
 
 
 # ---------------------------------------------------------------------------
@@ -449,7 +428,7 @@ class TestErrorSanitization:
         import app.config as cfg
 
         cfg.get_settings.cache_clear()
-        from app.api.dependencies import get_analysis_service, require_auth
+        from app.api.dependencies import get_analysis_service, require_user
         from app.main import create_app
 
         app = create_app()
@@ -465,7 +444,11 @@ class TestErrorSanitization:
 
         mock_service.execute.side_effect = _execute_side_effect
         app.dependency_overrides[get_analysis_service] = lambda: mock_service
-        app.dependency_overrides[require_auth] = lambda: ""
+        app.dependency_overrides[require_user] = lambda: {
+            "id": "test-user",
+            "name": "Test",
+            "email": "test@example.com",
+        }
 
         client = TestClient(app)
 

@@ -71,8 +71,10 @@ class AnalysisService:
         github: GitHubClient | None = None,
         runs: RunStore | None = None,
         reports: ReportStore | None = None,
+        user_id: str | None = None,
     ) -> None:
         self.settings = settings or get_settings()
+        self.user_id = user_id
         self.provider = provider or build_provider(self.settings)
         self.github = github or GitHubClient(settings=self.settings)
         self.runs = runs or RunStore()
@@ -88,9 +90,12 @@ class AnalysisService:
         owner: str,
         name: str,
         branch: str | None = None,
+        *,
+        user_id: str | None = None,
     ) -> AnalysisRun:
         """Create a pending run; the caller triggers :meth:`execute` for it."""
-        run = AnalysisRun(owner=owner, name=name, branch=branch or "main")
+        owner_id = user_id if user_id is not None else self.user_id
+        run = AnalysisRun(user_id=owner_id, owner=owner, name=name, branch=branch or "main")
         self.runs.save_run(run)
         return run
 
@@ -99,23 +104,27 @@ class AnalysisService:
         owner: str,
         name: str,
         branch: str | None = None,
+        *,
+        user_id: str | None = None,
     ) -> AnalysisRun:
         """Create a run and execute it on a background thread."""
-        run = self.start_analysis(owner, name, branch)
+        run = self.start_analysis(owner, name, branch, user_id=user_id)
         t = threading.Thread(
             target=self._execute_and_persist,
-            args=(run.id, owner, name, branch),
+            args=(run.id, owner, name, branch, run.user_id),
             name=f"analysis-{run.id}",
             daemon=True,
         )
         t.start()
         return run
 
-    def _execute_and_persist(self, run_id: str, owner: str, name: str, branch: str) -> None:
+    def _execute_and_persist(
+        self, run_id: str, owner: str, name: str, branch: str, user_id: str | None = None
+    ) -> None:
         self.runs.update(run_id, AnalysisStatus.RUNNING.value, started=True)
         try:
             with self._concurrency_semaphore:
-                out = self.execute(owner, name, branch)
+                out = self.execute(owner, name, branch, user_id=user_id)
             self.runs.update(
                 run_id,
                 AnalysisStatus.COMPLETED.value,
@@ -140,7 +149,9 @@ class AnalysisService:
         *,
         repo_meta: RepoMeta | None = None,
         files: list[RepoSourceFile] | None = None,
+        user_id: str | None = None,
     ) -> PipelineOutput:
+        owner_id = user_id if user_id is not None else self.user_id
         """Run the whole pipeline synchronously and return the report.
 
         Accepting pre-fetched ``repo_meta`` / ``files`` lets tests (and
@@ -234,8 +245,9 @@ class AnalysisService:
             )
 
         # 7) persist + markdown -------------------------------------------------------- #
+        report.user_id = owner_id
         md_path = render_markdown(report, self.settings.reports_dir)
-        self.reports.save(report, markdown_path=md_path)
+        self.reports.save(report, markdown_path=md_path, user_id=owner_id)
 
         return PipelineOutput(
             analysis_id="",

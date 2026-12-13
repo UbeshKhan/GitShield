@@ -9,7 +9,7 @@ Architecture adapted from the Apache-2.0 devops-incident-agent project.
 """
 
 from .adaption import AdaptionProvider
-from .base import LLMError, LLMProvider, LLMResult
+from .base import LLMError, LLMProvider, LLMResult, ProviderUnavailableError
 from .factory import available_providers, build_provider
 from .gemini import GeminiProvider
 from .groq import GroqProvider
@@ -19,6 +19,7 @@ __all__ = [
     "LLMProvider",
     "LLMError",
     "LLMResult",
+    "ProviderUnavailableError",
     "GeminiProvider",
     "GroqProvider",
     "MockProvider",

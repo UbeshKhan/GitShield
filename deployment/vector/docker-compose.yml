@@ -4,9 +4,10 @@
 #
 # Usage:
 #   1. Copy .env.example to .env and fill in required values:
-#      - API_AUTH_KEY: LogGuard write API key (UUIDv4). The Vector sink
-#        sends it as X-API-KEY; LogGuard write endpoints reject requests
+#      - API_AUTH_KEY: LogGuard write API key (UUIDv4, required). The Vector
+#        sink sends it as X-API-KEY; LogGuard write endpoints reject requests
 #        without it (401/403 per the frozen contract).
+#      - DATABASE_URL: PostgreSQL/Supabase connection string (required).
 #      - GROQ_API_KEY: Groq AI key (optional; deterministic fallback used)
 #   2. Start services:
 #      docker compose -f deployment/vector/docker-compose.yml up -d
@@ -38,16 +39,17 @@ services:
     ports:
       - "8000:8000"
     environment:
-      # LogGuard write key (X-API-KEY for /api/v1 POST endpoints + Vector sink)
-      - API_AUTH_KEY=${API_AUTH_KEY:-11111111-2222-4333-8444-555555555555}
+      # LogGuard write key (X-API-KEY for /api/v1 POST endpoints + Vector sink).
+      # Required: no default, so production cannot start with a public key.
+      - API_AUTH_KEY=${API_AUTH_KEY:?API_AUTH_KEY is required}
       # LogGuard AI explainer (falls back deterministically when unset)
       - GROQ_API_KEY=${GROQ_API_KEY:-}
-      # LogGuard storage: its own file next to the main DB (SQLAlchemy layer)
-      - DATABASE_URL=sqlite:////data/logguard.db
+      # Required: PostgreSQL/Supabase connection string. SQLite is not a
+      # production store for this deployment path.
+      - DATABASE_URL=${DATABASE_URL:?DATABASE_URL must be a PostgreSQL/Supabase URL}
     volumes:
       - gitshield-data:/app/data
       - gitshield-reports:/app/reports
-      - logguard-data:/data
       - logguard-logs:/var/log/logguard
     networks:
       - logguard-net
@@ -70,7 +72,7 @@ services:
       - "9598:9598"   # Vector Prometheus Exporter
     environment:
       # The sink header ${LOGGUARD_API_KEY} resolves from this container env.
-      - LOGGUARD_API_KEY=${API_AUTH_KEY:-11111111-2222-4333-8444-555555555555}
+      - LOGGUARD_API_KEY=${API_AUTH_KEY:?API_AUTH_KEY is required}
       - VECTOR_LOG=info
     volumes:
       - ./vector.toml:/etc/vector/vector.toml:ro
@@ -88,7 +90,6 @@ services:
 volumes:
   gitshield-data:
   gitshield-reports:
-  logguard-data:
   logguard-logs:
   vector-data:
 

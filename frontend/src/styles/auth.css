@@ -1,0 +1,207 @@
+/* Authentication page styles. Reuses the GitShield dark surface and green
+   accent tokens from app.css so the page matches the dashboard. */
+
+.gs-auth-page {
+  position: relative;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 20px;
+  background: var(--gs-bg);
+  color: var(--gs-text);
+  overflow: hidden;
+}
+
+.gs-auth-backdrop {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 15% 0%, rgba(0, 255, 136, 0.09), transparent 46%),
+    linear-gradient(180deg, #010104 0%, #040406 100%);
+  pointer-events: none;
+}
+
+.gs-auth-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: linear-gradient(rgba(255, 255, 255, 0.022) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.022) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(circle at 50% 40%, #000 25%, transparent 78%);
+  -webkit-mask-image: radial-gradient(circle at 50% 40%, #000 25%, transparent 78%);
+}
+
+.gs-auth-panel {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 420px;
+  padding: 30px 30px 24px;
+  border: 1px solid var(--gs-line-strong);
+  background: rgba(7, 7, 9, 0.92);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+}
+
+.gs-auth-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.gs-auth-brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+}
+
+.gs-auth-brand-name {
+  font-family: var(--gs-font-display);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.gs-auth-brand-sub {
+  font-family: var(--gs-mono);
+  font-size: 8px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--gs-dim);
+}
+
+.gs-auth-head {
+  margin-top: 30px;
+}
+
+.gs-auth-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--gs-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--gs-accent);
+}
+
+.gs-auth-title {
+  margin: 10px 0 0;
+  font-family: var(--gs-font-display);
+  font-size: 25px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.gs-auth-lead {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--gs-muted);
+}
+
+.gs-auth-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 20px;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 122, 133, 0.35);
+  background: var(--gs-danger-soft);
+  color: var(--gs-danger);
+  font-family: var(--gs-mono);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.gs-auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 22px;
+}
+
+.gs-auth-form .gs-input {
+  padding: 11px 12px;
+  font-size: 12px;
+}
+
+.gs-auth-switch {
+  margin: 18px 0 0;
+  font-family: var(--gs-mono);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  color: var(--gs-muted);
+}
+
+.gs-auth-switch a {
+  color: var(--gs-accent);
+  text-decoration: none;
+}
+
+.gs-auth-switch a:hover {
+  text-decoration: underline;
+}
+
+.gs-auth-note {
+  margin: 18px 0 0;
+  font-family: var(--gs-mono);
+  font-size: 9px;
+  line-height: 1.7;
+  letter-spacing: 0.02em;
+  color: var(--gs-faint);
+}
+
+.gs-auth-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--gs-line);
+  width: 100%;
+  font-family: var(--gs-mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--gs-dim);
+  text-decoration: none;
+}
+
+.gs-auth-back:hover {
+  color: var(--gs-accent);
+}
+
+.gs-auth-splash {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: var(--gs-bg);
+  color: var(--gs-muted);
+  font-family: var(--gs-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+}
+
+@media (max-width: 520px) {
+  .gs-auth-page {
+    padding: 20px 14px;
+    align-items: flex-start;
+  }
+
+  .gs-auth-panel {
+    margin-top: 24px;
+    padding: 24px 20px 20px;
+  }
+
+  .gs-auth-title {
+    font-size: 22px;
+  }
+}

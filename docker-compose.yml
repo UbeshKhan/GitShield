@@ -1,9 +1,11 @@
-# GitShield - single-container compose file.
+# GitShield - single-container production compose file.
 #
-# Only one service is defined on purpose: the backend.
-# No GPU, no database service, no extra containers. The SQLite database
-# lives on a local volume, and the app runs in mock mode unless you mount
-# a .env providing real API keys.
+# Production uses PostgreSQL (Supabase); SQLite is development-only.
+# Set DATABASE_URL to a PostgreSQL/Supabase connection string before starting:
+#   DATABASE_URL=postgresql://user:pass@host:5432/postgres docker compose up --build
+#
+# The app applies its versioned schema migrations at startup and never drops
+# or reassigns existing rows.
 #
 # Usage:
 #   docker compose up --build
@@ -20,17 +22,25 @@ services:
       - "8000:8000"
     environment:
       - APP_ENV=production
+      # Required: PostgreSQL/Supabase connection string (never a SQLite path).
+      - DATABASE_URL=${DATABASE_URL:?DATABASE_URL is required (PostgreSQL/Supabase connection string)}
+      # Supabase Auth verification (see .env.example for the full list).
+      - SUPABASE_URL=${SUPABASE_URL:-}
+      - SUPABASE_JWT_SECRET=${SUPABASE_JWT_SECRET:-}
+      - SUPABASE_JWT_AUDIENCE=${SUPABASE_JWT_AUDIENCE:-authenticated}
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
+      # Internal LogGuard write key only; not a customer login.
+      - API_AUTH_KEY=${API_AUTH_KEY:-}
       - AI_PROVIDER=${AI_PROVIDER:-mock}
-      - DATABASE_PATH=/app/data/gitshield.db
-      # Optional: uncomment and set these to enable real providers
+      # Optional provider credentials (backend-only; never exposed to browsers)
+      # - GITHUB_TOKEN=${GITHUB_TOKEN}
       # - GEMINI_API_KEY=${GEMINI_API_KEY}
       # - GROQ_API_KEY=${GROQ_API_KEY}
-      # - GITHUB_TOKEN=${GITHUB_TOKEN}
+      # - ADAPTION_API_KEY=${ADAPTION_API_KEY}
     volumes:
-      - gitshield-data:/app/data
+      # Report Markdown files only; the database lives in PostgreSQL.
       - gitshield-reports:/app/reports
     restart: unless-stopped
 
 volumes:
-  gitshield-data:
   gitshield-reports:

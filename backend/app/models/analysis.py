@@ -38,6 +38,7 @@ class AnalysisRun(BaseModel):
     """A tracked analysis job."""
 
     id: str = Field(default_factory=lambda: uuid.uuid4().hex[:16])
+    user_id: str | None = None
     owner: str
     name: str
     branch: str = "main"

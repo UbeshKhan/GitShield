@@ -17,6 +17,16 @@ class LLMError(Exception):
     """Raised when a provider cannot produce a completion."""
 
 
+class ProviderUnavailableError(LLMError):
+    """Raised when a selected provider cannot be used at all.
+
+    Unlike a normal :class:`LLMError`, this must not be swallowed by the
+    agents' graceful-fallback paths: the user selected this provider, so the
+    scan must fail with a clear message instead of silently using another
+    engine.
+    """
+
+
 @dataclass
 class LLMResult:
     """Structured outcome of a completion call."""

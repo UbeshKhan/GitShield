@@ -1,0 +1,49 @@
+# Render Blueprint for the GitShield backend.
+#
+# Import this repository in Render (New > Blueprint) and fill in the
+# `sync: false` values when prompted. The service runs the FastAPI app with
+# Uvicorn and reports health at /health.
+#
+# Database: set DATABASE_URL to the Supabase *Session pooler* connection string
+# (port 5432) or the direct connection string, including `sslmode=require`.
+# The transaction pooler (port 6543) does not support prepared statements and
+# is not recommended for this long-running service.
+services:
+  - type: web
+    name: gitshield-backend
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      # Production requires DATABASE_URL; the app refuses to start on SQLite.
+      - key: APP_ENV
+        value: production
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      # Supabase PostgreSQL (Session pooler or direct connection).
+      - key: DATABASE_URL
+        sync: false
+      # Supabase Auth: project URL also supplies the JWT issuer and JWKS URL.
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_JWT_AUDIENCE
+        value: authenticated
+      # Browser origins allowed to call this API (the Vercel production URL).
+      - key: CORS_ORIGINS
+        sync: false
+      # Internal LogGuard write key (not a customer login).
+      - key: API_AUTH_KEY
+        generateValue: true
+      # Fail safe: the app falls back to its deterministic mock provider
+      # when the selected provider has no key.
+      - key: AI_PROVIDER
+        value: mock
+      # Optional, backend-only (add in the Render dashboard when needed):
+      #   SUPABASE_JWT_SECRET  - only for a legacy HS256 Supabase project
+      #   GITHUB_TOKEN         - raises GitHub API limits / private repos
+      #   GEMINI_API_KEY       - set AI_PROVIDER=gemini
+      #   GROQ_API_KEY         - set AI_PROVIDER=groq
+      #   ADAPTION_API_KEY     - set AI_PROVIDER=adaption
+      # Never put any of these in the Vercel/frontend environment.

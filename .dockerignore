@@ -1,0 +1,37 @@
+# Keep the build context small and never send local data or secrets.
+.git
+.gitignore
+.venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Local environment / secrets
+.env
+.env.*
+!.env.example
+
+# Local databases and generated reports
+*.db
+*.db-wal
+*.db-shm
+data/
+backend/data/
+reports/
+backend/reports/
+logguard.db*
+
+# Frontend is deployed separately (Vercel); not needed in the backend image
+frontend/
+node_modules/
+
+# Test/scratch artifacts
+backend/tests/
+backend/scratch/
+scratch_*.py
+backend/check_*.py
+backend/test_*.py
+backend/verify_*.py
+*.log

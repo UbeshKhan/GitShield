@@ -24,7 +24,7 @@ from typing import Any
 
 from ..code_intelligence.models import CodeIndex
 from ..code_intelligence.retrieval import retrieve_context
-from ..llm import LLMProvider
+from ..llm import LLMProvider, ProviderUnavailableError
 from ..llm.tasks import SYSTEM_PROMPT, parse_task_response
 from ..models import Finding, SourceFileContent
 from .models import VerificationResult, VerificationStatus
@@ -239,6 +239,8 @@ class FindingVerificationService:
                 if isinstance(v, dict) and v.get("finding_id"):
                     out[str(v.get("finding_id"))] = v
             return out
+        except ProviderUnavailableError:
+            raise
         except Exception as exc:  # noqa: BLE001 - graceful fallback on LLM failure
             logger.warning(
                 "Finding verification LLM call failed: %s — "

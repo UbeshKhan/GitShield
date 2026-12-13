@@ -55,6 +55,20 @@ def build_router() -> APIRouter:
     return router
 
 
+def _ensure_owner_column(engine) -> None:
+    """Add incidents.owner_id to databases created before ownership landed."""
+    from sqlalchemy import inspect, text
+
+    columns = {col["name"] for col in inspect(engine).get_columns("incidents")}
+    if "owner_id" in columns:
+        return
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE incidents ADD COLUMN owner_id VARCHAR"))
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_incidents_owner_id ON incidents (owner_id)")
+        )
+
+
 def init_logguard_db(engine=None) -> None:
     """Create the LogGuard schema (if missing) and seed the default pipeline.
 
@@ -63,6 +77,7 @@ def init_logguard_db(engine=None) -> None:
     """
     eng = engine or get_default_engine()
     init_db(eng)
+    _ensure_owner_column(eng)
     factory = get_default_session_factory() if engine is None else None
     if factory is None:
         from app.logguard.storage.database import make_session_factory
