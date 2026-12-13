@@ -10,6 +10,7 @@ vi.mock('../services/api.js', () => ({
     getSettings: vi.fn(),
     updateSettings: vi.fn(),
     saveCredential: vi.fn(),
+    deleteCredential: vi.fn(),
     testProvider: vi.fn(),
   },
 }))
@@ -40,6 +41,10 @@ describe('Settings AI provider', () => {
     api.getSettings.mockResolvedValue(ADAPTION_SETTINGS)
     api.updateSettings.mockResolvedValue(ADAPTION_SETTINGS)
     api.saveCredential.mockResolvedValue(GEMINI_SETTINGS)
+    api.deleteCredential.mockResolvedValue({
+      ...GEMINI_SETTINGS,
+      gemini_configured: false,
+    })
     api.testProvider.mockResolvedValue({
       ok: true,
       provider: 'gemini',
@@ -56,6 +61,9 @@ describe('Settings AI provider', () => {
     expect(screen.getByText(/managed by gitshield/i)).toBeInTheDocument()
     expect(screen.queryByLabelText(/adaption api key/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /remove saved key/i })
+    ).not.toBeInTheDocument()
   })
 
   it('shows a password field with show/hide for Gemini and saves the key', async () => {
@@ -113,6 +121,29 @@ describe('Settings AI provider', () => {
     })
     expect(api.saveCredential).not.toHaveBeenCalled()
     expect(await screen.findByText('Connection successful.')).toBeInTheDocument()
+    expect(window.localStorage.length).toBe(0)
+    expect(window.sessionStorage.length).toBe(0)
+  })
+
+  it('removes a saved key and refreshes credential status', async () => {
+    const user = userEvent.setup()
+    api.getSettings
+      .mockResolvedValueOnce(GEMINI_SETTINGS)
+      .mockResolvedValue({ ...GEMINI_SETTINGS, gemini_configured: false })
+    render(<Settings />)
+    await screen.findByRole('heading', { name: /settings/i })
+
+    await user.selectOptions(screen.getByLabelText(/select ai provider/i), 'gemini')
+    expect(screen.getByText('Configured')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /remove saved key/i }))
+
+    expect(api.deleteCredential).toHaveBeenCalledWith('gemini')
+    expect(api.saveCredential).not.toHaveBeenCalled()
+    expect(await screen.findByText('Gemini key removed.')).toBeInTheDocument()
+    expect(await screen.findByText('Not configured')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /remove saved key/i })
+    ).not.toBeInTheDocument()
     expect(window.localStorage.length).toBe(0)
     expect(window.sessionStorage.length).toBe(0)
   })

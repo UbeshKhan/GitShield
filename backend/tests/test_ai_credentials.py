@@ -117,6 +117,44 @@ def test_gemini_key_is_encrypted_and_scoped_to_owner(client, ai_app):
     )
 
 
+def test_user_can_remove_only_their_own_credential(client, ai_app):
+    a_headers = _auth(ALICE, "alice@example.com")
+    b_headers = _auth(BOB, "bob@example.com")
+    client.put(
+        "/settings/credentials",
+        json={"provider": "gemini", "api_key": ALICE_KEY},
+        headers=a_headers,
+    )
+    client.put(
+        "/settings/credentials",
+        json={"provider": "gemini", "api_key": "sk-bob-private-gemini-key"},
+        headers=b_headers,
+    )
+
+    removed = client.delete("/settings/credentials/gemini", headers=a_headers)
+    assert removed.status_code == 200
+    assert removed.json()["gemini_configured"] is False
+    assert ALICE_KEY not in removed.text
+
+    db = ai_app[1]
+    assert db.get_user_credential(ALICE, "gemini") is None
+    assert db.get_user_credential(BOB, "gemini") is not None
+    assert client.get("/settings", headers=b_headers).json()["gemini_configured"] is True
+
+    # Removing an already-absent key is safe and idempotent.
+    again = client.delete("/settings/credentials/gemini", headers=a_headers)
+    assert again.status_code == 200
+    assert again.json()["gemini_configured"] is False
+
+
+def test_cannot_remove_adaption_key(client):
+    headers = _auth(ALICE, "alice@example.com")
+    r = client.delete("/settings/credentials/adaption", headers=headers)
+    assert r.status_code == 422
+    assert "managed by the backend" in r.text
+    assert client.get("/settings", headers=headers).json()["adaption_configured"] is True
+
+
 def test_user_cannot_save_adaption_key(client):
     r = client.put(
         "/settings/credentials",
@@ -215,3 +253,4 @@ def test_credentials_endpoints_require_auth(client):
     assert client.post(
         "/settings/test", json={"ai_provider": "adaption"}
     ).status_code == 401
+    assert client.delete("/settings/credentials/gemini").status_code == 401

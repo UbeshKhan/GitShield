@@ -510,6 +510,15 @@
   color: var(--gs-accent);
 }
 
+.gs-btn--danger {
+  color: var(--gs-danger);
+}
+
+.gs-btn--danger:hover:not(:disabled) {
+  border-color: var(--gs-danger);
+  color: var(--gs-danger);
+}
+
 .gs-btn--quiet {
   color: var(--gs-dim);
 }

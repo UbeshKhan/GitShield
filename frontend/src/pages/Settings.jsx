@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Save,
   ShieldCheck,
+  Trash2,
   XCircle,
   Zap,
 } from 'lucide-react'
@@ -37,6 +38,7 @@ export default function Settings() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [error, setError] = useState(null)
   const [health, setHealth] = useState(null)
   const [userSettings, setUserSettings] = useState(null)
@@ -136,6 +138,27 @@ export default function Settings() {
       setTesting(false)
     }
   }, [apiKey, isUserKeyProvider, provider])
+
+  const handleRemove = useCallback(async () => {
+    setDeleting(true)
+    setSaveResult(null)
+    setTestResult(null)
+    try {
+      const result = await api.deleteCredential(provider)
+      setSaveResult({
+        ok: true,
+        effective: result.effective_provider,
+        message: `${label} key removed.`,
+      })
+      setApiKey('')
+      setShowKey(false)
+      await load()
+    } catch (err) {
+      setSaveResult({ ok: false, message: err.message })
+    } finally {
+      setDeleting(false)
+    }
+  }, [label, provider, load])
 
   if (loading) return <LoadingState label="Loading settings…" />
   if (error)
@@ -280,7 +303,7 @@ export default function Settings() {
             type="button"
             className="gs-btn"
             onClick={handleSave}
-            disabled={saving || testing}
+            disabled={saving || testing || deleting}
           >
             <Save size={13} />
             {saving ? 'Saving…' : 'Save'}
@@ -289,16 +312,27 @@ export default function Settings() {
             type="button"
             className="gs-btn gs-btn--ghost"
             onClick={handleTest}
-            disabled={testing || saving}
+            disabled={testing || saving || deleting}
           >
             <Zap size={13} />
             {testing ? 'Testing…' : 'Test connection'}
           </button>
+          {isUserKeyProvider && credentialConfigured && (
+            <button
+              type="button"
+              className="gs-btn gs-btn--danger"
+              onClick={handleRemove}
+              disabled={deleting || saving || testing}
+            >
+              <Trash2 size={13} />
+              {deleting ? 'Removing…' : 'Remove saved key'}
+            </button>
+          )}
         </div>
 
         {saveResult?.ok && (
           <p className="gs-note" style={{ color: 'var(--gs-accent)', marginTop: 8 }} role="status">
-            Saved. Effective provider: {saveResult.effective}
+            {saveResult.message || `Saved. Effective provider: ${saveResult.effective}`}
           </p>
         )}
         {saveResult && !saveResult.ok && (

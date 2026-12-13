@@ -167,6 +167,34 @@ def update_credentials_endpoint(
     return _response(user["id"], stored_provider, settings, db)
 
 
+@router.delete(
+    "/settings/credentials/{provider}",
+    response_model=SettingsResponse,
+    tags=["settings"],
+)
+def delete_credentials_endpoint(
+    provider: str,
+    user: dict = Depends(require_user),
+) -> SettingsResponse:
+    """Remove the authenticated user's saved key for Gemini or Groq."""
+    normalized = provider.lower().strip()
+    if normalized not in _USER_KEY_PROVIDERS:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Only gemini and groq credentials can be removed; "
+                "the Adaption key is managed by the backend"
+            ),
+        )
+
+    settings = get_settings()
+    db = get_db()
+    db.delete_user_credential(user["id"], normalized)
+    logger.info("Removed %s credential for user %s", normalized, user["id"])
+    stored_provider = db.get_user_setting(user["id"], "ai_provider") or settings.ai_provider
+    return _response(user["id"], stored_provider, settings, db)
+
+
 @router.post(
     "/settings/test",
     response_model=ConnectionTestResponse,

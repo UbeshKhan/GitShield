@@ -112,6 +112,12 @@ export const api = {
   saveCredential: (body) =>
     request('/settings/credentials', { method: 'PUT', body }),
 
+  // DELETE /settings/credentials/{provider} -> remove this user's saved key.
+  deleteCredential: (provider) =>
+    request(`/settings/credentials/${encodeURIComponent(provider)}`, {
+      method: 'DELETE',
+    }),
+
   // POST /settings/test -> live provider connectivity check
   testProvider: (body) =>
     request('/settings/test', { method: 'POST', body, timeoutMs: 60000 }),
