@@ -2433,3 +2433,14 @@ a.gs-badge:hover {
     left: 0;
   }
 }
+
+/* Centered shield icon in the sidebar header. The head keeps its height,
+   border and padding; only this icon is enlarged and centered. */
+.gs-brand--centered {
+  margin: 0 auto;
+}
+
+.brand-logo.gs-sidebar-logo {
+  width: 40px;
+  height: 40px;
+}

@@ -174,7 +174,10 @@ describe('application routes', () => {
     renderAt('/dashboard')
     expect(await screen.findByRole('heading', { name: /security operations/i })).toBeInTheDocument()
     expect((await screen.findAllByText('owner/repo')).length).toBeGreaterThan(0)
-    expect(screen.getAllByText('GitShield').length).toBeGreaterThan(0)
+    // The sidebar header shows only the shield icon, with no wordmark text.
+    const sidebarLogo = document.querySelector('.gs-sidebar .brand-logo')
+    expect(sidebarLogo).toHaveAttribute('src', '/brand/gitshield-symbol.svg')
+    expect(document.querySelector('.gs-sidebar .gs-brand-text')).toBeNull()
     expect(screen.queryByText(/testing dashboard/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/temporary test ui/i)).not.toBeInTheDocument()
   })
