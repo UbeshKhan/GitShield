@@ -1,6 +1,6 @@
-# GitShield backend - lightweight image
-# No GPU, no heavy native builds. Runs the FastAPI app in mock mode by
-# default so it works out of the box without any API keys.
+# GitShield backend - lightweight image.
+# Adaption is the product default. Its project key (and the credential
+# encryption key) are supplied at runtime, never baked into the image.
 FROM python:3.11-slim AS runtime
 
 WORKDIR /app
@@ -22,7 +22,7 @@ COPY .env.example /app/.env.example
 RUN mkdir -p reports
 
 ENV APP_ENV=production \
-    AI_PROVIDER=mock
+    AI_PROVIDER=adaption
 
 EXPOSE 8000
 

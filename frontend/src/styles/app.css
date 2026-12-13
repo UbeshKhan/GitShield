@@ -903,6 +903,42 @@ a.gs-badge:hover {
   padding-left: 32px;
 }
 
+/* API-key field: password input with an in-field show/hide control. */
+.gs-key-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.gs-key-field > .gs-input {
+  padding-right: 40px;
+}
+
+.gs-key-toggle {
+  position: absolute;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--gs-dim);
+  cursor: pointer;
+}
+
+.gs-key-toggle:hover,
+.gs-key-toggle:focus-visible {
+  color: var(--gs-accent);
+}
+
+.gs-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
 .gs-help {
   display: flex;
   align-items: center;

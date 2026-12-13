@@ -114,6 +114,19 @@ CREATE TABLE IF NOT EXISTS profiles (
 CREATE INDEX IF NOT EXISTS idx_profiles_email ON profiles (email);
 """
 
+# Per-user Gemini/Groq keys. Only ciphertext is stored here; the API never
+# returns the value. Adaption's project key stays in the backend environment.
+_CREDENTIALS_TABLE = """
+CREATE TABLE IF NOT EXISTS user_credentials (
+    user_id       TEXT NOT NULL,
+    provider      TEXT NOT NULL,
+    encrypted_key TEXT NOT NULL,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL,
+    PRIMARY KEY (user_id, provider)
+);
+"""
+
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
@@ -202,6 +215,11 @@ class Database:
                 self._exec(statement)
             self._mark_applied("003_profiles")
 
+        if "004_user_credentials" not in applied:
+            for statement in self._split(_CREDENTIALS_TABLE):
+                self._exec(statement)
+            self._mark_applied("004_user_credentials")
+
     @staticmethod
     def _split(script: str) -> list[str]:
         return [stmt.strip() for stmt in script.split(";") if stmt.strip()]
@@ -289,6 +307,40 @@ class Database:
             """INSERT INTO user_settings (user_id, key, value) VALUES (?, ?, ?)
                ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value""",
             (user_id, key, value),
+        )
+
+    # -- per-user AI credentials ------------------------------------------ #
+    def get_user_credential(self, user_id: str, provider: str) -> str | None:
+        """Return the encrypted credential for one user/provider, or None."""
+        rows = self._query(
+            "SELECT encrypted_key FROM user_credentials WHERE user_id = ? AND provider = ?",
+            (user_id, provider),
+        )
+        return rows[0]["encrypted_key"] if rows else None
+
+    def has_user_credential(self, user_id: str, provider: str) -> bool:
+        rows = self._query(
+            "SELECT 1 AS present FROM user_credentials WHERE user_id = ? AND provider = ?",
+            (user_id, provider),
+        )
+        return bool(rows)
+
+    def set_user_credential(self, user_id: str, provider: str, encrypted_key: str) -> None:
+        now = _now()
+        self._exec(
+            """INSERT INTO user_credentials
+               (user_id, provider, encrypted_key, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(user_id, provider) DO UPDATE SET
+                   encrypted_key = excluded.encrypted_key,
+                   updated_at = excluded.updated_at""",
+            (user_id, provider, encrypted_key, now, now),
+        )
+
+    def delete_user_credential(self, user_id: str, provider: str) -> None:
+        self._exec(
+            "DELETE FROM user_credentials WHERE user_id = ? AND provider = ?",
+            (user_id, provider),
         )
 
     # -- helpers ---------------------------------------------------------- #

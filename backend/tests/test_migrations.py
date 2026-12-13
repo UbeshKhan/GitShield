@@ -11,7 +11,6 @@ import sqlite3
 import uuid
 
 import pytest
-
 from app.storage.database import Database
 
 
@@ -61,8 +60,13 @@ def test_fresh_database_has_versions_and_tables(tmp_path):
     conn.close()
     db.close()
 
-    assert versions == {"001_core_schema", "002_user_ownership", "003_profiles"}
-    assert {"profiles", "analysis_runs", "reports", "user_settings"} <= tables
+    assert versions == {
+        "001_core_schema",
+        "002_user_ownership",
+        "003_profiles",
+        "004_user_credentials",
+    }
+    assert {"profiles", "analysis_runs", "reports", "user_settings", "user_credentials"} <= tables
     assert "schema_migrations" in tables
 
     # Re-opening is idempotent.

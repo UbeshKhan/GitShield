@@ -31,12 +31,16 @@ services:
       - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
       # Internal LogGuard write key only; not a customer login.
       - API_AUTH_KEY=${API_AUTH_KEY:-}
-      - AI_PROVIDER=${AI_PROVIDER:-mock}
+      - AI_PROVIDER=${AI_PROVIDER:-adaption}
+      # Encrypts user-supplied Gemini/Groq keys at rest. Required before a
+      # user can save a key; use a long random value.
+      - CREDENTIAL_ENCRYPTION_KEY=${CREDENTIAL_ENCRYPTION_KEY:-}
+      # Adaption project key (backend-only; required for the default provider)
+      - ADAPTION_API_KEY=${ADAPTION_API_KEY:-}
       # Optional provider credentials (backend-only; never exposed to browsers)
       # - GITHUB_TOKEN=${GITHUB_TOKEN}
       # - GEMINI_API_KEY=${GEMINI_API_KEY}
       # - GROQ_API_KEY=${GROQ_API_KEY}
-      # - ADAPTION_API_KEY=${ADAPTION_API_KEY}
     volumes:
       # Report Markdown files only; the database lives in PostgreSQL.
       - gitshield-reports:/app/reports

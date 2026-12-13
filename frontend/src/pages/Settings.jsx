@@ -3,10 +3,14 @@ import {
   CheckCircle2,
   Cpu,
   Database,
+  Eye,
+  EyeOff,
+  KeyRound,
   RefreshCw,
   Save,
   ShieldCheck,
   XCircle,
+  Zap,
 } from 'lucide-react'
 import { api } from '../services/api.js'
 import PageHeader from '../components/PageHeader.jsx'
@@ -14,39 +18,47 @@ import Panel from '../components/Panel.jsx'
 import LoadingState from '../components/LoadingState.jsx'
 import ErrorState from '../components/ErrorState.jsx'
 
+const PROVIDERS = ['adaption', 'gemini', 'groq']
+const PROVIDER_LABELS = {
+  adaption: 'Adaption',
+  gemini: 'Gemini',
+  groq: 'Groq',
+}
+const DEFAULT_PROVIDER = 'adaption'
+
 /**
  * Settings.
  *
- * AI provider selection. All credentials are managed on the backend via
- * environment variables — this page never displays or accepts secrets.
+ * Adaption is the product default and uses the backend's project key.
+ * Gemini and Groq use a per-user key that is sent to an authenticated backend
+ * endpoint, encrypted at rest, and never stored in browser storage.
  */
 export default function Settings() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [testing, setTesting] = useState(false)
   const [error, setError] = useState(null)
   const [health, setHealth] = useState(null)
-  const [meta, setMeta] = useState(null)
   const [userSettings, setUserSettings] = useState(null)
-  const [provider, setProvider] = useState('gemini')
+  const [provider, setProvider] = useState(DEFAULT_PROVIDER)
+  const [apiKey, setApiKey] = useState('')
+  const [showKey, setShowKey] = useState(false)
   const [checkedAt, setCheckedAt] = useState(null)
   const [saveResult, setSaveResult] = useState(null)
-
-  let credentialStatus = null
-  let credentialOk = null
+  const [testResult, setTestResult] = useState(null)
 
   const load = useCallback(async () => {
     setLoading(true)
     setError(null)
     try {
-      const [healthResult, metaResult, settingsResult] = await Promise.all([
+      const [healthResult, settingsResult] = await Promise.all([
         api.health(),
-        api.meta(),
         api.getSettings(),
       ])
       setHealth(healthResult)
-      setMeta(metaResult)
       setUserSettings(settingsResult)
-      setProvider(settingsResult?.ai_provider || 'gemini')
+      const serverProvider = settingsResult?.ai_provider
+      setProvider(PROVIDERS.includes(serverProvider) ? serverProvider : DEFAULT_PROVIDER)
       setCheckedAt(new Date())
     } catch (err) {
       setError(err)
@@ -59,19 +71,71 @@ export default function Settings() {
     load()
   }, [load])
 
+  const isUserKeyProvider = provider === 'gemini' || provider === 'groq'
+  const label = PROVIDER_LABELS[provider] || provider
+
+  const credentialConfigured =
+    provider === 'gemini'
+      ? userSettings?.gemini_configured
+      : provider === 'groq'
+        ? userSettings?.groq_configured
+        : userSettings?.adaption_configured
+
+  const credentialText =
+    provider === 'adaption'
+      ? credentialConfigured
+        ? 'Managed by GitShield'
+        : 'Not configured on backend'
+      : credentialConfigured
+        ? 'Configured'
+        : 'Not configured'
+
+  const handleProviderChange = useCallback((value) => {
+    setProvider(value)
+    setApiKey('')
+    setShowKey(false)
+    setSaveResult(null)
+    setTestResult(null)
+  }, [])
+
   const handleSave = useCallback(async () => {
     setSaving(true)
     setSaveResult(null)
+    setTestResult(null)
     try {
+      const trimmedKey = apiKey.trim()
+      if (isUserKeyProvider && trimmedKey) {
+        await api.saveCredential({ provider, api_key: trimmedKey })
+      }
       const result = await api.updateSettings({ ai_provider: provider })
       setSaveResult({ ok: true, effective: result.effective_provider })
+      setApiKey('')
+      setShowKey(false)
       await load()
     } catch (err) {
       setSaveResult({ ok: false, message: err.message })
     } finally {
       setSaving(false)
     }
-  }, [provider, load])
+  }, [apiKey, isUserKeyProvider, provider, load])
+
+  const handleTest = useCallback(async () => {
+    setTesting(true)
+    setTestResult(null)
+    try {
+      const body = { ai_provider: provider }
+      if (isUserKeyProvider && apiKey.trim()) {
+        // Draft key is used for this request only; it is not persisted here.
+        body.api_key = apiKey.trim()
+      }
+      const result = await api.testProvider(body)
+      setTestResult(result)
+    } catch (err) {
+      setTestResult({ ok: false, message: err.message })
+    } finally {
+      setTesting(false)
+    }
+  }, [apiKey, isUserKeyProvider, provider])
 
   if (loading) return <LoadingState label="Loading settings…" />
   if (error)
@@ -84,20 +148,8 @@ export default function Settings() {
     )
 
   const healthy = health?.status === 'ok'
-
-  // Compute credential status for the selected provider
-  if (provider === 'gemini') {
-    credentialStatus = meta?.gemini_configured
-    credentialOk = meta?.gemini_configured
-  } else if (provider === 'groq') {
-    credentialStatus = meta?.groq_configured
-    credentialOk = meta?.groq_configured
-  } else {
-    credentialStatus = meta?.adaption_configured
-    credentialOk = meta?.adaption_configured
-  }
-  const envVarMap = { gemini: 'GEMINI', groq: 'GROQ', adaption: 'ADAPTION' }
-  const envVarName = envVarMap[provider]
+  const serverProvider = userSettings?.ai_provider
+  const environmentOverride = serverProvider && !PROVIDERS.includes(serverProvider)
 
   return (
     <>
@@ -135,68 +187,135 @@ export default function Settings() {
 
       <Panel title="AI Provider" icon={Cpu}>
         <div className="gs-spec">
-          <SpecRow label="Active provider" value={userSettings?.ai_provider || provider} />
-          <SpecRow label="Model" value={userSettings?.ai_model || meta?.ai_model || '—'} mono />
+          <SpecRow label="Active provider" value={serverProvider || provider} />
+          <SpecRow label="Model" value={userSettings?.ai_model || '—'} mono />
           <div className="gs-spec-row">
             <span className="gs-spec-label">Select provider</span>
             <select
               className="gs-select"
               value={provider}
-              onChange={(e) => setProvider(e.target.value)}
+              onChange={(e) => handleProviderChange(e.target.value)}
+              aria-label="Select AI provider"
             >
+              <option value="adaption">Adaption</option>
               <option value="gemini">Gemini</option>
               <option value="groq">Groq</option>
-              <option value="adaption">Adaption</option>
             </select>
           </div>
 
           <SpecRow
             label="Credential status"
-            value={credentialStatus}
-            ok={credentialOk}
+            value={credentialText}
+            ok={Boolean(credentialConfigured)}
           />
-          {provider != 'gemini' && provider != 'groq' && provider != 'adaption' && true && (
+
+          {environmentOverride && (
             <p className="gs-note" style={{ marginTop: 4 }}>
-              The {provider} API key is not set on the backend. Set it via the
-              <code>GITSHIELD_{envVarName}_API_KEY</code>
-              environment variable, then restart the backend.
+              The backend environment is currently set to {serverProvider}. Choose
+              a provider above and save to use it for your account.
             </p>
           )}
+
           {provider === 'adaption' && (
             <p className="gs-note" style={{ marginTop: 4 }}>
-              GitShield uses our existing Adaption model integration. The
-              credential is read from the backend environment and never exposed
-              in the browser.
+              Adaption is provided by GitShield. The project key is read from the
+              backend environment and never sent to the browser.
             </p>
           )}
-          {provider === 'adaption' && meta?.adaption_configured === false && (
+          {provider === 'adaption' && credentialConfigured === false && (
             <p className="gs-note" style={{ color: 'var(--gs-danger)', marginTop: 4 }}>
-              Adaption is selected, but the backend has no API key. Scans will
-              fail with a provider error until you set
-              <code> GITSHIELD_ADAPTION_API_KEY</code> and restart the backend.
+              The backend is missing the project&apos;s Adaption key. Scans will
+              return a clear provider error until an operator configures it.
+            </p>
+          )}
+
+          {isUserKeyProvider && (
+            <div className="gs-field" style={{ marginTop: 12 }}>
+              <label className="gs-label" htmlFor="provider-api-key">
+                <KeyRound size={11} /> {label} API key
+              </label>
+              <div className="gs-key-field">
+                <input
+                  id="provider-api-key"
+                  className="gs-input"
+                  type={showKey ? 'text' : 'password'}
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  placeholder={
+                    credentialConfigured
+                      ? `Enter a new ${label} key to replace the saved one`
+                      : `Paste your ${label} API key`
+                  }
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                />
+                <button
+                  type="button"
+                  className="gs-key-toggle"
+                  onClick={() => setShowKey((visible) => !visible)}
+                  aria-label={showKey ? 'Hide API key' : 'Show API key'}
+                  aria-pressed={showKey}
+                >
+                  {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                </button>
+              </div>
+              <p className="gs-help">
+                Saved encrypted on the backend for your account only. Never kept
+                in localStorage, sessionStorage, or the browser bundle.
+              </p>
+            </div>
+          )}
+
+          {isUserKeyProvider && credentialConfigured === false && !apiKey.trim() && (
+            <p className="gs-note" style={{ color: 'var(--gs-danger)', marginTop: 4 }}>
+              Add your {label} API key before running a scan. The backend will
+              return a clear provider error until a key is saved.
             </p>
           )}
         </div>
-        <button
-          type="button"
-          className="gs-btn"
-          onClick={handleSave}
-          disabled={saving}
-        >
-          <Save size={13} />
-          {saving ? 'Saving…' : 'Save provider selection'}
-        </button>
+
+        <div className="gs-settings-actions">
+          <button
+            type="button"
+            className="gs-btn"
+            onClick={handleSave}
+            disabled={saving || testing}
+          >
+            <Save size={13} />
+            {saving ? 'Saving…' : 'Save'}
+          </button>
+          <button
+            type="button"
+            className="gs-btn gs-btn--ghost"
+            onClick={handleTest}
+            disabled={testing || saving}
+          >
+            <Zap size={13} />
+            {testing ? 'Testing…' : 'Test connection'}
+          </button>
+        </div>
+
         {saveResult?.ok && (
-          <p className="gs-note" style={{ color: 'var(--gs-accent)', marginTop: 8 }}>
+          <p className="gs-note" style={{ color: 'var(--gs-accent)', marginTop: 8 }} role="status">
             Saved. Effective provider: {saveResult.effective}
-            {saveResult.effective === 'mock' && ' (no key configured, falling back to mock)'}
-            {saveResult.effective === 'adaption' && !meta?.adaption_configured &&
-              ' (Adaption has no API key, so scans will fail with a provider error)'}
           </p>
         )}
         {saveResult && !saveResult.ok && (
-          <p className="gs-note" style={{ color: 'var(--gs-danger)', marginTop: 8 }}>
+          <p className="gs-note" style={{ color: 'var(--gs-danger)', marginTop: 8 }} role="alert">
             {saveResult.message}
+          </p>
+        )}
+        {testResult && (
+          <p
+            className="gs-note"
+            role="status"
+            style={{
+              color: testResult.ok ? 'var(--gs-accent)' : 'var(--gs-danger)',
+              marginTop: 8,
+            }}
+          >
+            {testResult.message}
           </p>
         )}
       </Panel>

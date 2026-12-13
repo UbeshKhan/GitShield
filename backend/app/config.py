@@ -1,9 +1,9 @@
 """Application configuration.
 
 All settings are read from environment variables (and an optional ``.env``
-file). Every integration is optional: with no API keys configured the
-application runs in fully functional *mock* mode, so it works out of the box
-on modest hardware.
+file). Adaption is the product default. Gemini and Groq use per-user keys
+stored through the authenticated settings API; the mock provider remains
+available for local development and tests when explicitly selected.
 
 Adapted from the Apache-2.0 devops-incident-agent project.
 """
@@ -58,6 +58,7 @@ _BARE_ENV_FALLBACKS: dict[str, str] = {
     "DATABASE_PATH": "GITSHIELD_DATABASE_PATH",
     "DATABASE_URL": "GITSHIELD_DATABASE_URL",
     "REPORTS_DIR": "GITSHIELD_REPORTS_DIR",
+    "CREDENTIAL_ENCRYPTION_KEY": "GITSHIELD_CREDENTIAL_ENCRYPTION_KEY",
     "API_AUTH_KEY": "GITSHIELD_API_AUTH_KEY",
     "SUPABASE_URL": "GITSHIELD_SUPABASE_URL",
     "SUPABASE_ANON_KEY": "GITSHIELD_SUPABASE_ANON_KEY",
@@ -110,7 +111,8 @@ class Settings(BaseSettings):
     )
 
     # ---- AI provider ----
-    ai_provider: AIProviderName = "mock"
+    #: Adaption is the product default; its key is backend-only.
+    ai_provider: AIProviderName = "adaption"
     ai_model: str | None = None
     gemini_api_key: str | None = None
     gemini_model: str = DEFAULT_MODELS["gemini"]
@@ -122,6 +124,9 @@ class Settings(BaseSettings):
     adaption_api_key: str | None = None
     adaption_model: str = DEFAULT_MODELS["adaption"]
     adaption_base_url: str = "https://api.prod.adaptionlabs.ai"
+    #: Master secret used to encrypt user-supplied Gemini/Groq keys at rest.
+    #: Never sent to the frontend. Required before a user can save a key.
+    credential_encryption_key: str | None = None
     #: Request timeout (seconds) applied to LLM provider HTTP calls.
     llm_timeout: float = 60.0
     #: Maximum number of analyses that may run concurrently.
@@ -225,17 +230,10 @@ class Settings(BaseSettings):
     def effective_provider(self) -> str:
         """Provider that will actually be used.
 
-        Falls back to ``mock`` when the configured provider has no API key
-        available — this keeps the app functional in development and CI.
+        This never degrades to ``mock``: if the selected provider is missing
+        credentials, provider construction fails with a clear error instead of
+        silently changing engines.
         """
-        if self.ai_provider == "mock":
-            return "mock"
-        # Adaption is an explicit choice: report it even without a key so the
-        # UI and API show a clear provider error instead of a silent mock run.
-        if self.ai_provider == "adaption":
-            return "adaption"
-        if not self.api_key_for(self.ai_provider):
-            return "mock"
         return self.ai_provider
 
     def allowed_cors_origins(self) -> list[str]:

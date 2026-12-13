@@ -48,15 +48,18 @@ Edit `.env`:
 
 | Variable | What it does | Required? |
 | --- | --- | --- |
-| `AI_PROVIDER` | `mock` \| `gemini` \| `groq` | no (default `mock`) |
-| `GEMINI_API_KEY` | Gemini key | only for `gemini` |
-| `GROQ_API_KEY` | Groq key | only for `groq` |
+| `AI_PROVIDER` | `adaption` (default) \| `gemini` \| `groq` | no (default `adaption`) |
+| `ADAPTION_API_KEY` | Project Adaption key (backend-only) | for the default provider |
+| `CREDENTIAL_ENCRYPTION_KEY` | Encrypts user-supplied keys at rest | before users save Gemini/Groq keys |
+| `GEMINI_API_KEY` | Optional backend fallback for Gemini | no |
+| `GROQ_API_KEY` | Optional backend fallback for Groq | no |
 | `GITHUB_TOKEN` | GitHub PAT | only for private repos |
 | `DATABASE_PATH` | SQLite file location | no |
 
 > [!TIP]
-> In **mock** mode you can skip every key. This is the recommended mode for
-> learning the codebase and for CI.
+> Gemini and Groq users add their own keys in **Settings**; they are encrypted
+> on the backend and never returned to the browser. `AI_PROVIDER=mock` is still
+> available for local development and CI when set explicitly.
 
 ## 5. Run the API
 
@@ -114,6 +117,6 @@ The rendered markdown report is written to `reports/`.
 | Symptom | Fix |
 | --- | --- |
 | `401/403` from `/github/repository` | Set a valid `GITHUB_TOKEN` for private repos |
-| Provider silently is `mock` | Your `AI_PROVIDER` has no API key; add the key or set `AI_PROVIDER=mock` |
+| Provider returns a missing-credential error | The selected provider has no key. Add a Gemini/Groq key in Settings, or set the backend Adaption key |
 | Port in use | Change the port in your uvicorn/docker command |
 | `data/gitshield.db` locked | Stop the running server; SQLite WAL files are locked while open |

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -72,10 +73,15 @@ class AnalysisService:
         runs: RunStore | None = None,
         reports: ReportStore | None = None,
         user_id: str | None = None,
+        provider_factory: Callable[[], LLMProvider] | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.user_id = user_id
-        self.provider = provider or build_provider(self.settings)
+        # Provider construction is lazy so read-only endpoints (for example
+        # polling a run) do not fail just because a scan provider has no key.
+        self._provider = provider
+        self._provider_factory = provider_factory
+        self._provider_lock = threading.Lock()
         self.github = github or GitHubClient(settings=self.settings)
         self.runs = runs or RunStore()
         self.reports = reports or ReportStore()
@@ -83,6 +89,26 @@ class AnalysisService:
         self._concurrency_semaphore = threading.BoundedSemaphore(
             max(1, self.settings.max_concurrent_analyses)
         )
+
+    @property
+    def provider(self) -> LLMProvider:
+        """Resolve the selected provider on first use.
+
+        Raises :class:`ProviderUnavailableError` when the provider is missing
+        credentials; it never swaps in the mock provider.
+        """
+        if self._provider is None:
+            with self._provider_lock:
+                if self._provider is None:
+                    factory = self._provider_factory or (
+                        lambda: build_provider(self.settings)
+                    )
+                    self._provider = factory()
+        return self._provider
+
+    @provider.setter
+    def provider(self, value: LLMProvider) -> None:
+        self._provider = value
 
     # -- entry points ----------------------------------------------------- #
     def start_analysis(
