@@ -2440,7 +2440,12 @@ a.gs-badge:hover {
   margin: 0 auto;
 }
 
+/* The lockup keeps its own aspect ratio. It fills most of the 56px header
+   band, with no chip padding, so the shield reads at full size. */
 .brand-logo.gs-sidebar-logo {
-  width: 40px;
-  height: 40px;
+  width: auto;
+  height: 48px;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
 }
