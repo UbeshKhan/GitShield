@@ -36,14 +36,19 @@ services:
       # Internal LogGuard write key (not a customer login).
       - key: API_AUTH_KEY
         generateValue: true
-      # Fail safe: the app falls back to its deterministic mock provider
-      # when the selected provider has no key.
+      # AI provider: Adaption is the product default and uses the project key.
       - key: AI_PROVIDER
-        value: mock
+        value: adaption
+      # Project Adaption key (backend-only; never expose it to Vercel).
+      - key: ADAPTION_API_KEY
+        sync: false
+      # Encrypts user-supplied Gemini/Groq keys at rest. Render generates and
+      # persists one strong value; rotating it invalidates saved user keys.
+      - key: CREDENTIAL_ENCRYPTION_KEY
+        generateValue: true
       # Optional, backend-only (add in the Render dashboard when needed):
       #   SUPABASE_JWT_SECRET  - only for a legacy HS256 Supabase project
       #   GITHUB_TOKEN         - raises GitHub API limits / private repos
-      #   GEMINI_API_KEY       - set AI_PROVIDER=gemini
-      #   GROQ_API_KEY         - set AI_PROVIDER=groq
-      #   ADAPTION_API_KEY     - set AI_PROVIDER=adaption
+      #   GEMINI_API_KEY       - optional operator fallback for user keys
+      #   GROQ_API_KEY         - optional operator fallback for user keys
       # Never put any of these in the Vercel/frontend environment.

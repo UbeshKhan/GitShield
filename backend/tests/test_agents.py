@@ -13,6 +13,7 @@ from app.agents import (
 )
 from app.config import Settings
 from app.llm import LLMProvider, LLMResult, MockProvider, build_provider
+from app.llm.base import ProviderUnavailableError
 from app.models import RepoMeta, Severity
 
 
@@ -25,9 +26,19 @@ def _settings(**kw) -> Settings:
     return Settings(_env_file=None, **base)
 
 
-def test_factory_selects_mock_when_no_key():
+def test_factory_raises_when_selected_provider_has_no_key():
+    """A real provider never silently degrades to the mock engine."""
     s = _settings(ai_provider="gemini", gemini_api_key=None)
-    assert build_provider(s).name == "mock"
+    with pytest.raises(ProviderUnavailableError, match="Gemini"):
+        build_provider(s)
+
+
+def test_factory_defaults_to_adaption():
+    assert Settings.model_fields["ai_provider"].default == "adaption"
+    s = _settings(ai_provider="adaption", adaption_api_key="test-adaption-key")
+    p = build_provider(s)
+    assert p.name == "adaption"
+    assert p.model == "deepseek-v4-flash"
 
 
 def test_factory_selects_gemini_when_key_present():

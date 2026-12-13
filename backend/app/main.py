@@ -27,7 +27,7 @@ from .logguard.api.errors import (
     unhandled_exception_handler,
 )
 from .logguard.main import build_router as build_logguard_router
-from .storage import get_db, init_db
+from .storage import init_db
 from .utils.file_filter import SUPPORTED_SOURCE_EXTENSIONS
 from .utils.logging import configure_logging
 
@@ -190,13 +190,10 @@ def create_app() -> FastAPI:
     def meta() -> dict:
         """Expose non-sensitive runtime metadata (never includes secrets)."""
         settings = get_settings()
-        db = get_db()
-        stored = db.get_setting("ai_provider")
-        provider = stored or settings.ai_provider
         return {
             "app_env": settings.app_env,
-            "ai_provider": provider,
-            "ai_model": settings.resolved_model(provider),
+            "ai_provider": settings.ai_provider,
+            "ai_model": settings.resolved_model(settings.ai_provider),
             "github_token_configured": bool(settings.github_token),
             "gemini_configured": bool(settings.gemini_api_key),
             "groq_configured": bool(settings.groq_api_key),

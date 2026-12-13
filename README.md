@@ -129,7 +129,7 @@ pip install -r requirements-dev.txt
 
 # 3. Configure your environment
 cp .env.example .env
-# edit .env (you can run in mock mode with no keys at all)
+# edit .env (Adaption is the default; add the project's Adaption key)
 ```
 
 ---
@@ -142,9 +142,17 @@ file). See [`.env.example`](.env.example) for the full list.
 The most important knob:
 
 ```bash
-# mock (default, no keys needed) | gemini | groq
-AI_PROVIDER=mock
+# adaption (default) | gemini | groq
+AI_PROVIDER=adaption
 ```
+
+Adaption uses the project's backend-only `ADAPTION_API_KEY`. Gemini and Groq
+use each signed-in user's own key, entered in **Settings** and encrypted at
+rest with `CREDENTIAL_ENCRYPTION_KEY`. A selected provider never silently
+falls back to mock; missing credentials produce a clear error.
+
+`AI_PROVIDER=mock` remains available for local development and CI when set
+explicitly.
 
 API_AUTH_KEY: API key required for write/sensitive endpoints. When empty, authentication is disabled and all endpoints are open. Set this in `.env` to enable API key protection.
 

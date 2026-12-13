@@ -10,8 +10,14 @@ from ..auth import TokenError, profile_from_claims, verify_access_token
 from ..config import Settings, get_settings
 from ..github_integration import GitHubClient
 from ..llm import build_provider
+from ..llm.base import ProviderUnavailableError
 from ..logguard.api.errors import api_error
 from ..services import AnalysisService
+from ..services.user_credentials import (
+    USER_KEY_PROVIDERS,
+    CredentialStorageError,
+    get_stored_credential,
+)
 from ..storage import ReportStore, get_db
 
 logger = logging.getLogger(__name__)
@@ -80,9 +86,26 @@ def require_user(request: Request) -> dict:
 
 def get_analysis_service(user: dict = Depends(require_user)) -> AnalysisService:
     settings = get_configuration()
-    stored_provider = get_db().get_user_setting(user["id"], "ai_provider")
-    provider = build_provider(settings, name=stored_provider) if stored_provider else None
-    return AnalysisService(settings=settings, provider=provider, user_id=user["id"])
+    db = get_db()
+    stored_provider = db.get_user_setting(user["id"], "ai_provider")
+    provider_name = (stored_provider or settings.effective_provider()).lower()
+    if provider_name not in {"gemini", "groq", "adaption", "mock"}:
+        provider_name = settings.effective_provider().lower()
+
+    def _build_provider():
+        key = None
+        if provider_name in USER_KEY_PROVIDERS:
+            try:
+                key = get_stored_credential(db, settings, user["id"], provider_name)
+            except CredentialStorageError as exc:
+                raise ProviderUnavailableError(str(exc)) from exc
+        return build_provider(settings, name=provider_name, api_key=key)
+
+    return AnalysisService(
+        settings=settings,
+        user_id=user["id"],
+        provider_factory=_build_provider,
+    )
 
 
 def get_report_store() -> ReportStore:

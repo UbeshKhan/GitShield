@@ -107,6 +107,15 @@ export const api = {
   // PUT /settings -> { ai_provider, effective_provider }
   updateSettings: (body) => request('/settings', { method: 'PUT', body }),
 
+  // PUT /settings/credentials -> save a Gemini/Groq key for this user.
+  // The key is sent once over HTTPS and never stored in browser storage.
+  saveCredential: (body) =>
+    request('/settings/credentials', { method: 'PUT', body }),
+
+  // POST /settings/test -> live provider connectivity check
+  testProvider: (body) =>
+    request('/settings/test', { method: 'POST', body, timeoutMs: 60000 }),
+
   // POST /analysis/start
   // body: { owner, name, branch?, wait? }  -> 202 RunOut { id, owner, name, branch, status, report_id, ... }
   startAnalysis: (payload) =>
