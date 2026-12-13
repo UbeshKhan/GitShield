@@ -44,7 +44,7 @@ export default function Sidebar({ open = false, onNavigate }) {
     <aside className="gs-sidebar" data-open={open ? 'true' : 'false'} aria-label="Main navigation">
       <div className="gs-sidebar-head">
         <Link to="/dashboard" className="gs-brand gs-brand--centered" onClick={onNavigate}>
-          <BrandLogo variant="symbol" decorative className="gs-sidebar-logo" />
+          <BrandLogo decorative className="gs-sidebar-logo" />
         </Link>
       </div>
 
