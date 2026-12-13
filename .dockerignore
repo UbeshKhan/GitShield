@@ -8,10 +8,14 @@ __pycache__
 .mypy_cache
 .ruff_cache
 
-# Local environment / secrets
+# Local environment / secrets (any depth: a nested backend/.env must never
+# be copied into the image)
 .env
 .env.*
+**/.env
+**/.env.*
 !.env.example
+!**/.env.example
 
 # Local databases and generated reports
 *.db

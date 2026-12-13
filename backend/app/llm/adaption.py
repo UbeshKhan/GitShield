@@ -58,8 +58,9 @@ class AdaptionProvider(LLMProvider):
             "input": user,
             "stream": False,
         }
-        if max_tokens:
-            body["max_output_tokens"] = max_tokens
+        # ``max_tokens`` is intentionally not sent as ``max_output_tokens``:
+        # the hosted reasoning models spend the whole budget on reasoning and
+        # then return no ``output_text``. Let the API apply its own limit.
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
