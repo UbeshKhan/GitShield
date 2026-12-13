@@ -15,7 +15,7 @@ from uuid import UUID
 from fastapi import APIRouter, Body, Depends, Request
 from sqlalchemy.orm import Session
 
-from app.logguard.api.dependencies import get_db, rate_limit, require_api_key
+from app.logguard.api.dependencies import get_db, rate_limit, require_api_key, viewer_owner
 from app.logguard.api.dto import BatchAcceptedDTO, iso_ms
 from app.logguard.api.errors import api_error
 from app.logguard.config import get_settings
@@ -44,6 +44,7 @@ def ingest_batch(
     request: Request,
     payload: dict = Body(...),
     db: Session = Depends(get_db),
+    owner: str | None = Depends(viewer_owner),
 ) -> BatchAcceptedDTO:
     # A12: optional client-declared count must match len(events) when sent.
     declared = payload.get("count")
@@ -69,7 +70,7 @@ def ingest_batch(
     thresholds = DetectionThresholds.from_settings(get_settings())
     result = detect(batch, UUID(pipeline.id), thresholds)
     for incident in result.incidents:
-        repo.save_incident(incident)
+        repo.save_incident(incident, owner_id=owner)
 
     # CP-14: source disappearance detection (own error boundary).
     try:

@@ -12,10 +12,10 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, Request
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.logguard.api.dependencies import get_db, rate_limit, require_api_key
+from app.logguard.api.dependencies import get_db, rate_limit, require_api_key, viewer_owner
 from app.logguard.api.dto import (
     ExplanationDTO,
     IncidentDetailDTO,
@@ -42,7 +42,14 @@ def _parse_incident_id(raw: str) -> UUID:
         raise api_error(400, "Invalid incident id: must be a UUID") from exc
 
 
-def _load_incident(db: Session, incident_id: UUID) -> IncidentRow | None:
+def _scope(owner: str | None):
+    """Owner filter: own incidents plus shared system incidents (owner NULL)."""
+    if owner:
+        return or_(IncidentRow.owner_id == owner, IncidentRow.owner_id.is_(None))
+    return IncidentRow.owner_id.is_(None)
+
+
+def _load_incident(db: Session, incident_id: UUID, owner: str | None = None) -> IncidentRow | None:
     return db.scalars(
         select(IncidentRow)
         .options(
@@ -51,23 +58,31 @@ def _load_incident(db: Session, incident_id: UUID) -> IncidentRow | None:
             selectinload(IncidentRow.pipeline),
         )
         .where(IncidentRow.id == incident_id.hex)
+        .where(_scope(owner))
     ).first()
 
 
 @router.get("", response_model=list[IncidentSummaryDTO], dependencies=[Depends(rate_limit)])
-def list_incidents(db: Session = Depends(get_db)) -> list[IncidentSummaryDTO]:
+def list_incidents(
+    db: Session = Depends(get_db), owner: str | None = Depends(viewer_owner)
+) -> list[IncidentSummaryDTO]:
     rows = db.scalars(
         select(IncidentRow)
         .options(selectinload(IncidentRow.evidence))
+        .where(_scope(owner))
         .order_by(IncidentRow.detected_at.desc())
     ).all()
     return [incident_to_summary(row) for row in rows]
 
 
 @router.get("/{incident_id}", response_model=IncidentDetailDTO, dependencies=[Depends(rate_limit)])
-def get_incident(incident_id: str, db: Session = Depends(get_db)) -> IncidentDetailDTO:
+def get_incident(
+    incident_id: str,
+    db: Session = Depends(get_db),
+    owner: str | None = Depends(viewer_owner),
+) -> IncidentDetailDTO:
     parsed = _parse_incident_id(incident_id)
-    row = _load_incident(db, parsed)
+    row = _load_incident(db, parsed, owner)
     if row is None:
         raise api_error(404, f"Incident {parsed} not found")
     return incident_to_detail(row)
@@ -83,13 +98,14 @@ def explain_incident(
     request: Request,
     payload: dict = Body(default={}),
     db: Session = Depends(get_db),
+    owner: str | None = Depends(viewer_owner),
 ) -> ExplanationDTO:
     parsed = _parse_incident_id(incident_id)
     force = payload.get("force", False) if isinstance(payload, dict) else False
     if not isinstance(force, bool):
         raise api_error(400, "Invalid body: 'force' must be a boolean")
 
-    row = _load_incident(db, parsed)
+    row = _load_incident(db, parsed, owner)
     if row is None:
         raise api_error(404, f"Incident {parsed} not found")
     if row.explanations and not force:
@@ -133,7 +149,11 @@ def explain_incident(
     "/{incident_id}/root-cause",
     dependencies=[Depends(rate_limit)],
 )
-def get_root_cause(incident_id: str, db: Session = Depends(get_db)) -> dict:
+def get_root_cause(
+    incident_id: str,
+    db: Session = Depends(get_db),
+    owner: str | None = Depends(viewer_owner),
+) -> dict:
     """Return structured root-cause analysis (CP-16) for an incident.
 
     Aggregates CP-14 (disappearance) and CP-15 (discrepancy) evidence to
@@ -146,7 +166,7 @@ def get_root_cause(incident_id: str, db: Session = Depends(get_db)) -> dict:
     from app.logguard.models.detection import DetectionEvidence
 
     parsed = _parse_incident_id(incident_id)
-    row = _load_incident(db, parsed)
+    row = _load_incident(db, parsed, owner)
     if row is None:
         raise api_error(404, f"Incident {parsed} not found")
 

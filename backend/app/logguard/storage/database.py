@@ -18,8 +18,21 @@ from app.logguard.config import get_settings
 from app.logguard.storage.models import Base
 
 
+def normalize_database_url(url: str) -> str:
+    """Use the installed psycopg 3 driver for PostgreSQL URLs.
+
+    Supabase and most hosts provide ``postgresql://`` URLs, which SQLAlchemy
+    maps to psycopg2. GitShield installs psycopg 3, so make the driver explicit.
+    """
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://") :]
+    return url
+
+
 def make_engine(url: str | None = None) -> Engine:
-    resolved = url or get_settings().database_url
+    resolved = normalize_database_url(url or get_settings().database_url)
     connect_args = {"check_same_thread": False} if resolved.startswith("sqlite") else {}
     return create_engine(resolved, connect_args=connect_args, future=True)
 

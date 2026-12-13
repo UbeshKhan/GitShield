@@ -79,7 +79,7 @@ def test_priority_unknown_report_404(client):
 
 def test_priority_empty_report(client, service):
     rep = build_report_from_finding_dicts(repository="o/r", raw_findings=[])
-    service.reports.save(rep)
+    service.reports.save(rep, user_id=service.user_id)
     res = client.get(f"/reports/{rep.id}/priority")
     assert res.status_code == 200
     body = res.json()

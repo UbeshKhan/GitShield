@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..code_intelligence.models import CodeIndex
-from ..llm import LLMProvider, LLMResult
+from ..llm import LLMProvider, LLMResult, ProviderUnavailableError
 from ..llm.tasks import SYSTEM_PROMPT, build_task_prompt, parse_task_response
 from ..models import Finding, SourceFileContent
 
@@ -177,6 +177,10 @@ class Agent:
         try:
             user = build_task_prompt(task, payload, instructions)
             return self.provider.complete(SYSTEM_PROMPT, user, max_tokens=max_tokens)
+        except ProviderUnavailableError:
+            # The user selected this provider; fail the scan with a clear error
+            # instead of silently using a different engine.
+            raise
         except Exception as exc:  # noqa: BLE001 - never let an agent kill the run
             self._last_fallback_reason = f"provider error: {exc}"
             logger.warning("%s: %s", self.name, self._last_fallback_reason)

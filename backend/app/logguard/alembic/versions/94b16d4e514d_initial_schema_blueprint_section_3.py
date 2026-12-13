@@ -9,7 +9,6 @@ from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
-from sqlalchemy.dialects import sqlite
 
 # revision identifiers, used by Alembic.
 revision: str = '94b16d4e514d'
@@ -33,7 +32,7 @@ def upgrade() -> None:
     op.create_table('pipelines',
     sa.Column('id', sa.String(length=32), nullable=False),
     sa.Column('name', sa.String(), nullable=False),
-    sa.Column('stage_order', sqlite.JSON(), nullable=False),
+    sa.Column('stage_order', sa.JSON(), nullable=False),
     sa.Column('created_at', sa.DateTime(), nullable=False),
     sa.Column('updated_at', sa.DateTime(), nullable=False),
     sa.PrimaryKeyConstraint('id')
@@ -43,7 +42,7 @@ def upgrade() -> None:
     sa.Column('ingestion_time', sa.DateTime(), nullable=False),
     sa.Column('source', sa.String(), nullable=False),
     sa.Column('source_id', sa.String(), nullable=False),
-    sa.Column('metadata', sqlite.JSON(), nullable=True),
+    sa.Column('metadata', sa.JSON(), nullable=True),
     sa.PrimaryKeyConstraint('id')
     )
     op.create_index(op.f('ix_telemetry_batches_ingestion_time'), 'telemetry_batches', ['ingestion_time'], unique=False)
@@ -80,7 +79,7 @@ def upgrade() -> None:
     sa.Column('timestamp', sa.DateTime(), nullable=False),
     sa.Column('status', sa.String(), nullable=False),
     sa.Column('error', sa.String(), nullable=True),
-    sa.Column('payload', sqlite.JSON(), nullable=False),
+    sa.Column('payload', sa.JSON(), nullable=False),
     sa.ForeignKeyConstraint(['batch_id'], ['telemetry_batches.id'], ),
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('batch_id', 'id', name='uq_batch_event_id')
@@ -93,7 +92,7 @@ def upgrade() -> None:
     sa.Column('incident_id', sa.String(length=32), nullable=False),
     sa.Column('type', sa.String(), nullable=False),
     sa.Column('description', sa.Text(), nullable=False),
-    sa.Column('metrics', sqlite.JSON(), nullable=False),
+    sa.Column('metrics', sa.JSON(), nullable=False),
     sa.Column('timestamp', sa.DateTime(), nullable=False),
     sa.ForeignKeyConstraint(['incident_id'], ['incidents.id'], ),
     sa.PrimaryKeyConstraint('id')
@@ -105,7 +104,7 @@ def upgrade() -> None:
     sa.Column('title', sa.String(), nullable=False),
     sa.Column('body', sa.Text(), nullable=False),
     sa.Column('confidence', sa.Float(), nullable=False),
-    sa.Column('evidence_ids', sqlite.JSON(), nullable=False),
+    sa.Column('evidence_ids', sa.JSON(), nullable=False),
     sa.Column('created_at', sa.DateTime(), nullable=False),
     sa.ForeignKeyConstraint(['incident_id'], ['incidents.id'], ),
     sa.PrimaryKeyConstraint('id')

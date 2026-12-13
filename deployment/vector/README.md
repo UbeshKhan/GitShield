@@ -16,7 +16,10 @@
 cp ../../.env.example .env
 # Edit .env and set:
 #   API_AUTH_KEY=<your-uuid-v4-key>
+#   DATABASE_URL=<PostgreSQL/Supabase connection string>
 #   GROQ_API_KEY=<optional, for AI explanations>
+#
+# DATABASE_URL is required: this deployment path does not use SQLite.
 ```
 
 ### 2. Start services
@@ -27,7 +30,7 @@ docker compose up -d
 ```
 
 This starts:
-- `logguard-backend` on port 8000 (FastAPI + SQLite)
+- `gitshield-backend` on port 8000 (FastAPI + PostgreSQL via `DATABASE_URL`)
 - `vector` on ports 8686 (API) and 9598 (Prometheus metrics)
 
 ### 3. Verify health
@@ -47,7 +50,7 @@ curl http://localhost:9598/metrics
 
 ```bash
 # Append a test log line to the monitored file
-docker compose exec logguard-backend sh -c \
+docker compose exec gitshield-backend sh -c \
   "echo '{\"timestamp\":\"2026-12-11T12:00:00Z\",\"level\":\"INFO\",\"message\":\"test event\"}' >> /var/log/logguard/app.log"
 ```
 
@@ -77,7 +80,7 @@ The `vector.toml` file configures this pipeline:
 | **Normalize** | `remap` (VRL) — builds one frozen `TelemetryEvent` per log line (parsed fields preserved; defaults only when a field is absent). Events without a timestamp are dropped with a warn log |
 | **Batch** | `reduce` — collects up to `max_events = 1000` events into one batch (`merge_strategies.batch_event = "array"`). See the flush limitation below |
 | **Envelope** | `remap` (VRL) — wraps the batch in the frozen `TelemetryBatch` envelope (below) |
-| **Sink** | `http` — POSTs **one envelope per request** (`batch.max_events = 1`) to `http://logguard-backend:8000/api/v1/telemetry/batches` with `X-API-KEY` header |
+| **Sink** | `http` — POSTs **one envelope per request** (`batch.max_events = 1`) to `http://gitshield-backend:8000/api/v1/telemetry/batches` with `X-API-KEY` header |
 | **Metrics** | `prometheus_exporter` on port 9598, fed by the `internal_metrics` source (Vector's own counters) |
 | **API** | Vector GraphQL/HTTP on port 8686 |
 
@@ -162,7 +165,7 @@ vector --config deployment/vector/vector.toml
 | Issue | Resolution |
 |-------|------------|
 | Docker daemon not running | Start Docker Desktop; verify with `docker info` |
-| Backend health check fails | Check logs: `docker compose logs logguard-backend` |
+| Backend health check fails | Check logs: `docker compose logs gitshield-backend` |
 | Vector cannot reach backend | Ensure both services are on the same `logguard-net` network |
 | 401 Unauthorized on ingestion | Verify `LOGGUARD_API_KEY` matches `API_AUTH_KEY` |
 | 429 Too Many Requests | Rate limiter (100 req/min per IP); wait and retry |

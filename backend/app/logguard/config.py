@@ -101,10 +101,15 @@ def _gitshield_fallbacks() -> dict:
         "api_auth_key": pick("API_AUTH_KEY", "GITSHIELD_API_AUTH_KEY"),
         "groq_api_key": pick("GROQ_API_KEY", "GITSHIELD_GROQ_API_KEY"),
         "groq_model": pick("GROQ_MODEL", "GITSHIELD_GROQ_MODEL"),
-        # LOGGUARD_DATABASE_URL (a full URL) wins, then DATABASE_URL, then
-        # GITSHIELD_DATABASE_PATH (a path we derive logguard.db from below).
+        # Precedence mirrors the core app: the LogGuard-specific override wins,
+        # then the prefixed GitShield URL, then the bare DATABASE_URL, and
+        # finally GITSHIELD_DATABASE_PATH (a path we derive logguard.db from
+        # below). The prefixed URL must be checked: a production deployment may
+        # set only GITSHIELD_DATABASE_URL, and ignoring it would silently keep
+        # LogGuard on local SQLite while the core app uses PostgreSQL.
         "database_url": (
             os.environ.get("LOGGUARD_DATABASE_URL", "")
+            or os.environ.get("GITSHIELD_DATABASE_URL", "")
             or os.environ.get("DATABASE_URL", "")
             or os.environ.get("GITSHIELD_DATABASE_PATH", "")
         ),
@@ -126,27 +131,30 @@ def get_settings() -> Settings:
         s.groq_api_key = fb["groq_api_key"]
     if s.groq_model == "openai/gpt-oss-120b" and fb["groq_model"]:
         s.groq_model = fb["groq_model"]
-    if not s.database_url:
-        # Default: logguard.db next to the GitShield database (data/ dir).
-        if fb["database_url"]:
-            from pathlib import Path
+    if fb["database_url"]:
+        # The resolved value may be a full URL (LOGGUARD_DATABASE_URL /
+        # GITSHIELD_DATABASE_URL / DATABASE_URL) or a plain path
+        # (GITSHIELD_DATABASE_PATH). Any scheme is accepted, including
+        # ``postgres://`` and ``postgresql+psycopg://``: wrapping those in
+        # ``sqlite:///`` would silently point LogGuard at a local file.
+        from pathlib import Path
 
-            # fb["database_url"] may be a full URL (DATABASE_URL/LOGGUARD_DATABASE_URL)
-            # or a plain path (GITSHIELD_DATABASE_PATH).
-            # Convert plain paths to SQLAlchemy URLs.
-            db_path = fb["database_url"]
-            if db_path.startswith(("sqlite:///", "sqlite://", "postgresql://", "mysql://")):
-                # Already a full URL
-                s.database_url = db_path
-            elif "gitshield.db" in db_path:
-                # GITSHIELD_DATABASE_PATH points at gitshield.db; place logguard.db beside it
-                parent = Path(db_path).parent
-                s.database_url = f"sqlite:///{parent / 'logguard.db'}"
-            else:
-                # Explicit path (e.g., test fixture) - convert to URL
-                s.database_url = f"sqlite:///{db_path}"
+        db_path = fb["database_url"]
+        if "://" in db_path:
+            # Already a full SQLAlchemy URL.
+            if db_path.startswith("postgres://"):
+                db_path = "postgresql://" + db_path[len("postgres://") :]
+            s.database_url = db_path
+        elif "gitshield.db" in db_path:
+            # GITSHIELD_DATABASE_PATH points at gitshield.db; place logguard.db beside it
+            parent = Path(db_path).parent
+            s.database_url = f"sqlite:///{parent / 'logguard.db'}"
         else:
-            s.database_url = "sqlite:///./logguard.db"
+            # Explicit path (e.g., test fixture) - convert to URL
+            s.database_url = f"sqlite:///{db_path}"
+    elif not s.database_url:
+        # No environment override at all: local development default.
+        s.database_url = "sqlite:///./logguard.db"
     return s
 
 

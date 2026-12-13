@@ -14,17 +14,20 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from . import __app_name__, __version__
-from .api.routes import analysis, github, health, reports
+from .api.routes import analysis, github, health, reports, auth
+from .api.routes import settings as settings_routes
 from .config import get_settings
+from .llm.base import ProviderUnavailableError
 from .logguard.api.errors import (
     http_exception_handler,
     unhandled_exception_handler,
 )
 from .logguard.main import build_router as build_logguard_router
-from .storage import init_db
+from .storage import get_db, init_db
 from .utils.file_filter import SUPPORTED_SOURCE_EXTENSIONS
 from .utils.logging import configure_logging
 
@@ -83,15 +86,24 @@ class RequestBodySizeMiddleware(BaseHTTPMiddleware):
 
 
 def _ensure_dirs() -> None:
-    """Make sure local data / report directories exist."""
+    """Make sure local data / report directories exist.
+
+    A PostgreSQL ``DATABASE_URL`` needs no local database directory.
+    """
     settings = get_settings()
-    Path(settings.database_path).parent.mkdir(parents=True, exist_ok=True)
+    if not settings.database_url:
+        Path(settings.database_path).parent.mkdir(parents=True, exist_ok=True)
     Path(settings.reports_dir).mkdir(parents=True, exist_ok=True)
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level, settings.debug)
+    if settings.app_env == "production" and not settings.database_url:
+        raise RuntimeError(
+            "DATABASE_URL is required when APP_ENV=production. "
+            "GitShield will not fall back to SQLite in production."
+        )
     _ensure_dirs()
     init_db()
 
@@ -125,6 +137,8 @@ def create_app() -> FastAPI:
     app.add_middleware(RateLimitMiddleware, max_per_minute=settings.rate_limit_per_minute)
     app.add_middleware(
         CORSMiddleware,
+        # The browser sends a Supabase Bearer token, not a cookie. Credentials
+        # are therefore not enabled; origins stay an explicit list.
         allow_origins=settings.allowed_cors_origins(),
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "DELETE"],
@@ -135,6 +149,9 @@ def create_app() -> FastAPI:
     app.include_router(github.router, prefix="/github", tags=["github"])
     app.include_router(analysis.router, prefix="/analysis", tags=["analysis"])
     app.include_router(reports.router, prefix="/reports", tags=["reports"])
+    # The auth router already carries the /auth prefix.
+    app.include_router(auth.router, tags=["authentication"])
+    app.include_router(settings_routes.router, tags=["settings"])
 
     # LogGuard (log security) feature — mounted under /api/v1 with its frozen
     # contracts unchanged. Lazily initializes its own schema/pipeline on the
@@ -152,6 +169,13 @@ def create_app() -> FastAPI:
     app.add_exception_handler(HTTPException, http_exception_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
+    @app.exception_handler(ProviderUnavailableError)
+    async def provider_unavailable_handler(
+        request: Request, exc: ProviderUnavailableError
+    ) -> JSONResponse:
+        """Report a selected-but-unusable AI provider as a clear 503 error."""
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+
     @app.get("/", include_in_schema=False)
     def root() -> dict:
         return {
@@ -165,11 +189,18 @@ def create_app() -> FastAPI:
     @app.get("/meta", tags=["system"])
     def meta() -> dict:
         """Expose non-sensitive runtime metadata (never includes secrets)."""
+        settings = get_settings()
+        db = get_db()
+        stored = db.get_setting("ai_provider")
+        provider = stored or settings.ai_provider
         return {
             "app_env": settings.app_env,
-            "ai_provider": settings.effective_provider(),
-            "ai_model": settings.resolved_model(),
+            "ai_provider": provider,
+            "ai_model": settings.resolved_model(provider),
             "github_token_configured": bool(settings.github_token),
+            "gemini_configured": bool(settings.gemini_api_key),
+            "groq_configured": bool(settings.groq_api_key),
+            "adaption_configured": bool(settings.adaption_api_key),
             "supported_source_extensions": sorted(SUPPORTED_SOURCE_EXTENSIONS),
         }
 

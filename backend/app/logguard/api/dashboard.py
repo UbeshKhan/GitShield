@@ -4,10 +4,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.logguard.api.dependencies import get_db, rate_limit
+from app.logguard.api.dependencies import get_db, rate_limit, viewer_owner
 from app.logguard.api.dto import DashboardSummaryDTO
 from app.logguard.storage.models import IncidentRow
 
@@ -15,11 +15,20 @@ router = APIRouter(prefix="/dashboard", tags=["dashboard"], dependencies=[Depend
 
 
 @router.get("/summary", response_model=DashboardSummaryDTO)
-def dashboard_summary(db: Session = Depends(get_db)) -> DashboardSummaryDTO:
-    total = db.scalar(select(func.count()).select_from(IncidentRow)) or 0
+def dashboard_summary(
+    db: Session = Depends(get_db), owner: str | None = Depends(viewer_owner)
+) -> DashboardSummaryDTO:
+    scope = (
+        or_(IncidentRow.owner_id == owner, IncidentRow.owner_id.is_(None))
+        if owner
+        else IncidentRow.owner_id.is_(None)
+    )
+    total = db.scalar(select(func.count()).select_from(IncidentRow).where(scope)) or 0
     open_count = (
         db.scalar(
-            select(func.count()).select_from(IncidentRow).where(IncidentRow.status == "open")
+            select(func.count())
+            .select_from(IncidentRow)
+            .where(scope, IncidentRow.status == "open")
         )
         or 0
     )
@@ -27,7 +36,7 @@ def dashboard_summary(db: Session = Depends(get_db)) -> DashboardSummaryDTO:
         db.scalar(
             select(func.count())
             .select_from(IncidentRow)
-            .where(IncidentRow.priority.in_(["high", "critical"]))
+            .where(scope, IncidentRow.priority.in_(["high", "critical"]))
         )
         or 0
     )

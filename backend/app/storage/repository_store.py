@@ -46,13 +46,23 @@ class RunStore:
             finished=finished,
         )
 
-    def get(self, run_id: str) -> dict[str, Any] | None:
-        return self.db.get_run(run_id)
+    def get(self, run_id: str, *, user_id: str | None = None) -> dict[str, Any] | None:
+        row = self.db.get_run(run_id)
+        if row is None:
+            return None
+        if user_id is not None and row.get("user_id") != user_id:
+            return None
+        return row
 
     def list(
-        self, owner: str | None = None, name: str | None = None, limit: int = 100
+        self,
+        owner: str | None = None,
+        name: str | None = None,
+        limit: int = 100,
+        *,
+        user_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        return self.db.list_runs(owner, name, limit)
+        return self.db.list_runs(owner, name, limit, user_id=user_id)
 
 
 class ReportStore:
@@ -67,16 +77,28 @@ class ReportStore:
         *,
         analysis_id: str | None = None,
         markdown_path: str | None = None,
+        user_id: str | None = None,
     ) -> None:
         payload = report.model_dump(mode="json")
-        self.db.save_report(payload, analysis_id=analysis_id, markdown_path=markdown_path)
+        self.db.save_report(
+            payload,
+            analysis_id=analysis_id,
+            markdown_path=markdown_path,
+            user_id=user_id if user_id is not None else report.user_id,
+        )
 
-    def get(self, report_id: str) -> dict[str, Any] | None:
-        return self.db.get_report(report_id)
+    def get(self, report_id: str, *, user_id: str | None = None) -> dict[str, Any] | None:
+        return self.db.get_report(report_id, user_id=user_id)
 
     def to_report(self, raw: dict[str, Any]) -> Report:
         """Rehydrate a stored dict into a Report model."""
         return Report.model_validate(raw)
 
-    def list(self, repository: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
-        return self.db.list_reports(repository, limit)
+    def list(
+        self,
+        repository: str | None = None,
+        limit: int = 100,
+        *,
+        user_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        return self.db.list_reports(repository, limit, user_id=user_id)

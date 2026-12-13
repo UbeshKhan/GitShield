@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 
 from ..utils.logging import register_secret
-from .base import LLMError, LLMProvider, LLMResult
+from .base import LLMError, LLMProvider, LLMResult, ProviderUnavailableError
 
 logger = logging.getLogger(__name__)
 
@@ -58,15 +58,26 @@ class AdaptionProvider(LLMProvider):
             "input": user,
             "stream": False,
         }
+        if max_tokens:
+            body["max_output_tokens"] = max_tokens
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
         }
         try:
             resp = self._http.post(url, json=body, headers=headers)
+        except httpx.ConnectError as exc:
+            raise ProviderUnavailableError(
+                f"Cannot reach Adaption at {self.base_url}: {exc}"
+            ) from exc
         except httpx.HTTPError as exc:
             raise LLMError(f"adaption request failed: {exc}") from exc
 
+        if resp.status_code in (401, 403):
+            raise ProviderUnavailableError(
+                f"Adaption rejected the credentials (HTTP {resp.status_code}). "
+                "Check GITSHIELD_ADAPTION_API_KEY on the backend."
+            )
         if resp.status_code == 429:
             raise LLMError("adaption API rate limit exceeded (429)" f" body={resp.text[:200]!r}")
         if resp.status_code >= 400:
@@ -79,6 +90,11 @@ class AdaptionProvider(LLMProvider):
 
         text = self._extract_text(payload)
         if not text.strip():
+            # Adaption can return HTTP 200 with an ``error`` object instead of
+            # output. Surface that message rather than a generic empty error.
+            err = payload.get("error")
+            if isinstance(err, dict) and err.get("message"):
+                raise LLMError(f"adaption API error: {err['message']}")
             raise LLMError("adaption returned an empty response")
 
         usage = payload.get("usage") or {}

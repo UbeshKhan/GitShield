@@ -7,10 +7,11 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 
 from ...config import Settings, get_settings, normalize_owner_name
+from ...llm.base import ProviderUnavailableError
 from ...models import AnalysisStatus
 from ...schemas import AnalysisStartRequest, RunOut
 from ...services import AnalysisService
-from ..dependencies import get_analysis_service, require_auth
+from ..dependencies import get_analysis_service, require_user
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +41,7 @@ def start(
     payload: AnalysisStartRequest,
     service: AnalysisService = Depends(get_analysis_service),
     settings: Settings = Depends(get_settings),
-    api_key: str = Depends(require_auth),
+    user: dict = Depends(require_user),
 ) -> RunOut:
     """Start an analysis.
 
@@ -49,8 +50,8 @@ def start(
     blocks until the analysis completes (bounded to 60s) — convenient
     for small repositories and for tests.
     """
-    # Key validated by require_auth dependency
-    _ = api_key
+    # Session validated by require_user; the service carries the user id.
+    user_id = user["id"]
 
     try:
         owner, name = normalize_owner_name(payload.owner, payload.name)
@@ -61,17 +62,26 @@ def start(
     if payload.wait:
         # Acquire a concurrency slot so the limit is enforced identically
         # for both the synchronous and background paths.
-        run = service.start_analysis(owner, name, branch)
+        run = service.start_analysis(owner, name, branch, user_id=user_id)
         service.runs.update(run.id, AnalysisStatus.RUNNING.value, started=True)
         try:
             with service._concurrency_semaphore:
-                out = service.execute(owner, name, payload.branch)
+                out = service.execute(owner, name, payload.branch, user_id=user_id)
             service.runs.update(
                 run.id,
                 AnalysisStatus.COMPLETED.value,
                 report_id=out.report.id,
                 finished=True,
             )
+        except ProviderUnavailableError as exc:
+            logger.warning("analysis %s: provider unavailable: %s", run.id, exc)
+            service.runs.update(
+                run.id,
+                AnalysisStatus.FAILED.value,
+                error=str(exc),
+                finished=True,
+            )
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
         except Exception as exc:  # noqa: BLE001
             logger.exception("analysis %s failed: %s", run.id, exc)
             service.runs.update(
@@ -88,7 +98,7 @@ def start(
         row = service.runs.get(run.id)
         return _run_out_from_db(row or run.model_dump())
 
-    run = service.start_in_background(owner, name, payload.branch)
+    run = service.start_in_background(owner, name, payload.branch, user_id=user_id)
     return _run_out_from_db(service.runs.get(run.id) or run.model_dump())
 
 
@@ -96,13 +106,10 @@ def start(
 def get_analysis(
     analysis_id: str,
     service: AnalysisService = Depends(get_analysis_service),
-    api_key: str = Depends(require_auth),
+    user: dict = Depends(require_user),
 ) -> RunOut:
-    """Poll the status of an analysis run."""
-    # Key validated by require_auth dependency
-    _ = api_key
-
+    """Poll the status of an analysis run owned by the current user."""
     row = service.runs.get(analysis_id)
-    if row is None:
+    if row is None or row.get("user_id") != user["id"]:
         raise HTTPException(status_code=404, detail=f"analysis {analysis_id!r} not found")
     return _run_out_from_db(row)

@@ -23,6 +23,7 @@ class Report(BaseModel):
     """A full GitShield analysis report for one repository + branch."""
 
     id: str = Field(default_factory=lambda: uuid.uuid4().hex[:16])
+    user_id: str | None = None
     repository: str
     branch: str
     commit_sha: str | None = None

@@ -114,6 +114,27 @@ def require_api_key(x_api_key: str | None = Header(default=None)) -> None:
         raise api_error(403, "Invalid API key")
 
 
+def viewer_owner(request: Request) -> str | None:
+    """Return the Supabase user id for the request, or ``None``.
+
+    A missing Authorization header means an internal/API-key client: it sees
+    system-owned (legacy, owner NULL) data only. A header that is present but
+    invalid is rejected with 401.
+    """
+    header = request.headers.get("authorization") or request.headers.get("Authorization")
+    if not header:
+        return None
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise api_error(401, "Not authenticated")
+    from app.auth import TokenError, profile_from_claims, verify_access_token
+
+    try:
+        return profile_from_claims(verify_access_token(token.strip()))["id"]
+    except TokenError as exc:
+        raise api_error(401, "Not authenticated") from exc
+
+
 def rate_limit(request: Request) -> None:
     """Rate-limit dependency applied per router group (GET vs POST)."""
     client_ip = request.client.host if request.client else "unknown"

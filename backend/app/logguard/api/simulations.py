@@ -15,7 +15,7 @@ from fastapi import APIRouter, Body, Depends
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from app.logguard.api.dependencies import get_db, rate_limit, require_api_key
+from app.logguard.api.dependencies import get_db, rate_limit, require_api_key, viewer_owner
 from app.logguard.api.dto import SimulationRunDTO
 from app.logguard.api.errors import api_error
 from app.logguard.config import get_settings
@@ -48,7 +48,11 @@ def _coerce_stage_names(scenario: dict) -> dict:
 
 
 @router.post("/run", status_code=202, response_model=SimulationRunDTO)
-def run_simulation(payload: dict = Body(...), db: Session = Depends(get_db)) -> SimulationRunDTO:
+def run_simulation(
+    payload: dict = Body(...),
+    db: Session = Depends(get_db),
+    owner: str | None = Depends(viewer_owner),
+) -> SimulationRunDTO:
     scenario_raw = payload.get("scenario") if isinstance(payload, dict) else None
     if not isinstance(scenario_raw, dict):
         raise api_error(400, "Request body must include a 'scenario' object")
@@ -75,7 +79,7 @@ def run_simulation(payload: dict = Body(...), db: Session = Depends(get_db)) -> 
     thresholds = DetectionThresholds.from_settings(get_settings())
     result = detect(batch, UUID(pipeline.id), thresholds)
     for incident in result.incidents:
-        repo.save_incident(incident)
+        repo.save_incident(incident, owner_id=owner)
 
     now = datetime.now(timezone.utc)
     start_time = now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"

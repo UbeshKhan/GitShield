@@ -1,0 +1,14 @@
+# Node
+node_modules/
+dist/
+
+# Local environment (never commit keys)
+.env
+.env.local
+.env.*.local
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+*.log

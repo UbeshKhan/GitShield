@@ -20,10 +20,10 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    JSON,
     UniqueConstraint,
     true,
 )
-from sqlalchemy.dialects.sqlite import JSON as SqliteJSON
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -45,7 +45,7 @@ class PipelineRow(Base):
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
     name: Mapped[str] = mapped_column(String, nullable=False)
-    stage_order: Mapped[list] = mapped_column(SqliteJSON, nullable=False, default=list)
+    stage_order: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     created_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
 
@@ -77,7 +77,7 @@ class TelemetryBatchRow(Base):
     ingestion_time: Mapped[datetime] = mapped_column(nullable=False, index=True)
     source: Mapped[str] = mapped_column(String, nullable=False)
     source_id: Mapped[str] = mapped_column(String, nullable=False)
-    batch_metadata: Mapped[dict | None] = mapped_column("metadata", SqliteJSON, nullable=True)
+    batch_metadata: Mapped[dict | None] = mapped_column("metadata", JSON, nullable=True)
 
     events: Mapped[list[TelemetryEventRow]] = relationship(
         back_populates="batch", cascade="all, delete-orphan"
@@ -97,7 +97,7 @@ class TelemetryEventRow(Base):
     timestamp: Mapped[datetime] = mapped_column(nullable=False, index=True)
     status: Mapped[str] = mapped_column(String, nullable=False)
     error: Mapped[str | None] = mapped_column(String, nullable=True)
-    payload: Mapped[dict] = mapped_column(SqliteJSON, nullable=False, default=dict)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
 
     batch: Mapped[TelemetryBatchRow] = relationship(back_populates="events")
 
@@ -116,6 +116,9 @@ class IncidentRow(Base):
     status: Mapped[str] = mapped_column(String, nullable=False, default="open")
     priority: Mapped[str] = mapped_column(String, nullable=False)
     created_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    #: Supabase user id of the owner. NULL means system/collector data that is
+    #: visible to unauthenticated API clients and to every signed-in user.
+    owner_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
 
     pipeline: Mapped[PipelineRow] = relationship(back_populates="incidents")
     batch: Mapped[TelemetryBatchRow] = relationship(back_populates="incidents")
@@ -136,7 +139,7 @@ class DetectionEvidenceRow(Base):
     )
     type: Mapped[str] = mapped_column(String, nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
-    metrics: Mapped[dict] = mapped_column(SqliteJSON, nullable=False, default=dict)
+    metrics: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     timestamp: Mapped[datetime] = mapped_column(nullable=False)
 
     incident: Mapped[IncidentRow] = relationship(back_populates="evidence")
@@ -152,7 +155,7 @@ class RootCauseExplanationRow(Base):
     title: Mapped[str] = mapped_column(String, nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     confidence: Mapped[float] = mapped_column(Float, nullable=False)
-    evidence_ids: Mapped[list] = mapped_column(SqliteJSON, nullable=False, default=list)
+    evidence_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     created_at: Mapped[datetime] = mapped_column(nullable=False, index=True)
 
     incident: Mapped[IncidentRow] = relationship(back_populates="explanations")
@@ -193,7 +196,7 @@ class DiscrepancyWindowRow(Base):
     source_id: Mapped[str] = mapped_column(String, nullable=False)
     window_start: Mapped[datetime] = mapped_column(nullable=False)
     window_end: Mapped[datetime] = mapped_column(nullable=False)
-    counts: Mapped[dict] = mapped_column(SqliteJSON, nullable=False, default=dict)
+    counts: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     received_at: Mapped[datetime | None] = mapped_column(nullable=True)
     is_final: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()

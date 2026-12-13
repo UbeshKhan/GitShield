@@ -39,6 +39,23 @@ target_metadata = Base.metadata
 # ... etc.
 
 
+def _resolved_url(default: str | None) -> str | None:
+    """Environment URL override, with the psycopg 3 driver made explicit."""
+    url = (
+        os.environ.get("LOGGUARD_DATABASE_URL")
+        or os.environ.get("DATABASE_URL")
+        or os.environ.get("GITSHIELD_DATABASE_URL")
+        or default
+    )
+    if not url:
+        return url
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://") :]
+    return url
+
+
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode.
 
@@ -52,8 +69,9 @@ def run_migrations_offline() -> None:
 
     """
     url = config.get_main_option("sqlalchemy.url")
-    # Allow env override (LOGGUARD_DATABASE_URL / DATABASE_URL).
-    url = os.environ.get("LOGGUARD_DATABASE_URL") or os.environ.get("DATABASE_URL") or url
+    # Allow env override (LOGGUARD_DATABASE_URL / DATABASE_URL /
+    # GITSHIELD_DATABASE_URL).
+    url = _resolved_url(url)
     context.configure(
         url=url,
         target_metadata=target_metadata,
@@ -73,8 +91,9 @@ def run_migrations_online() -> None:
 
     """
     configuration = config.get_section(config.config_ini_section, {})
-    # Allow env override (LOGGUARD_DATABASE_URL / DATABASE_URL).
-    env_url = os.environ.get("LOGGUARD_DATABASE_URL") or os.environ.get("DATABASE_URL")
+    # Allow env override (LOGGUARD_DATABASE_URL / DATABASE_URL /
+    # GITSHIELD_DATABASE_URL).
+    env_url = _resolved_url(None)
     if env_url:
         configuration["sqlalchemy.url"] = env_url
     connectable = engine_from_config(

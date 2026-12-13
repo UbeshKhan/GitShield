@@ -19,6 +19,10 @@ os.environ["DATABASE_PATH"] = os.path.join(_TMP, "gitshield.db")
 os.environ["REPORTS_DIR"] = os.path.join(_TMP, "reports")
 os.environ["AI_PROVIDER"] = "mock"
 os.environ["GITHUB_TOKEN"] = ""
+# Supabase Auth in tests: asymmetric JWKS is tested separately; the rest of
+# the suite signs HS256 tokens with this development-only secret.
+os.environ["SUPABASE_JWT_SECRET"] = "test-supabase-jwt-secret"
+os.environ["SUPABASE_JWT_AUDIENCE"] = "authenticated"
 
 from app.config import Settings  # noqa: E402
 from app.llm import MockProvider  # noqa: E402
@@ -216,7 +220,23 @@ def db(settings):
 
 
 @pytest.fixture
-def service(settings, db, stub_github) -> AnalysisService:
+def test_user(db) -> dict:
+    """A real Supabase-style profile row on the test database."""
+    import uuid
+
+    user_id = str(uuid.uuid4())
+    email = f"tester-{user_id[:8]}@example.com"
+    profile = db.upsert_profile(user_id=user_id, email=email, name="Test User")
+    return {
+        "id": profile["id"],
+        "name": profile["name"],
+        "email": profile["email"],
+        "created_at": profile.get("created_at"),
+    }
+
+
+@pytest.fixture
+def service(settings, db, stub_github, test_user) -> AnalysisService:
     """An AnalysisService wired to a mock provider and a stubbed GitHub."""
     return AnalysisService(
         settings=settings,
@@ -224,12 +244,17 @@ def service(settings, db, stub_github) -> AnalysisService:
         github=stub_github,  # type: ignore[arg-type]
         runs=RunStore(db),
         reports=ReportStore(db),
+        user_id=test_user["id"],
     )
 
 
 @pytest.fixture
-def client(settings, service, stub_github, db):
-    """A FastAPI TestClient with dependencies overridden (no real network)."""
+def client(settings, service, stub_github, db, test_user):
+    """A FastAPI TestClient with dependencies overridden (no real network).
+
+    The signed-in user is overridden to the real test user row, so ownership
+    checks still run against the database.
+    """
     from app.api import dependencies as dep
     from app.main import create_app
     from fastapi.testclient import TestClient
@@ -238,5 +263,6 @@ def client(settings, service, stub_github, db):
     app.dependency_overrides[dep.get_analysis_service] = lambda: service
     app.dependency_overrides[dep.get_github_client] = lambda: stub_github
     app.dependency_overrides[dep.get_report_store] = lambda: ReportStore(db)
+    app.dependency_overrides[dep.require_user] = lambda: test_user
 
     yield TestClient(app)

@@ -10,7 +10,6 @@ from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
-from sqlalchemy.dialects import sqlite
 
 # revision identifiers, used by Alembic.
 revision: str = 'b3e8c1a5d7f2'
@@ -27,7 +26,7 @@ def upgrade() -> None:
         sa.Column('source_id', sa.String(), nullable=False),
         sa.Column('window_start', sa.DateTime(), nullable=False),
         sa.Column('window_end', sa.DateTime(), nullable=False),
-        sa.Column('counts', sqlite.JSON(), nullable=False),
+        sa.Column('counts', sa.JSON(), nullable=False),
         sa.Column('received_at', sa.DateTime(), nullable=True),
         sa.Column('is_final', sa.Boolean(), server_default=sa.true(), nullable=False),
         sa.Column('updated_at', sa.DateTime(), nullable=False),
