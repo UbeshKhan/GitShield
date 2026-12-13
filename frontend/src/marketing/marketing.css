@@ -288,14 +288,16 @@
   flex: none;
 }
 
-/* The reference logo: a small green diamond beside the wordmark. */
-.mkt-brand-mark {
-  width: 11px;
-  height: 11px;
-  border: 1px solid var(--mkt-accent);
-  background: rgba(0, 255, 136, 0.16);
-  transform: rotate(45deg);
-  box-shadow: 0 0 14px rgba(0, 255, 136, 0.45);
+/* Official full logo in the marketing navigation. */
+.brand-logo.mkt-logo {
+  height: 44px;
+  padding: 3px 8px;
+}
+
+/* Official symbol logo in the marketing footer. */
+.brand-logo.mkt-brand-symbol {
+  width: 22px;
+  height: 22px;
 }
 
 .mkt-brand-name {

@@ -19,6 +19,32 @@ body {
     Roboto, sans-serif;
 }
 
+/* Official brand assets. Only the height is set so the SVG keeps its own
+   aspect ratio; the full logo is never stretched or distorted. */
+.brand-logo {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  object-fit: contain;
+  flex: none;
+  user-select: none;
+}
+
+.brand-logo--full {
+  width: auto;
+  height: 24px;
+  /* The wordmark is white; a dark chip keeps it visible on light surfaces. */
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: rgba(5, 7, 13, 0.72);
+}
+
+.brand-logo--symbol {
+  width: 22px;
+  height: 22px;
+}
+
 /* Thin scrollbars that suit the dark theme. */
 * {
   scrollbar-width: thin;

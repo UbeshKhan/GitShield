@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, Menu, X } from 'lucide-react'
+import BrandLogo from '../../components/BrandLogo.jsx'
 import { navLinks, brand } from '../content/site.js'
 
 /**
@@ -31,8 +32,7 @@ export default function Navbar() {
     <header className="mkt-nav" data-scrolled={scrolled ? 'true' : 'false'}>
       <div className="mkt-nav-inner">
         <Link to="/" className="mkt-brand" aria-label={`${brand.name} home`}>
-          <span className="mkt-brand-mark" aria-hidden="true" />
-          <span className="mkt-brand-name">{brand.name}</span>
+          <BrandLogo className="mkt-logo" />
         </Link>
 
         <nav className="mkt-links" aria-label="Marketing sections">

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { Loader2, ShieldCheck, TriangleAlert, UserPlus } from 'lucide-react'
 import { DUPLICATE_ACCOUNT_MESSAGE, useAuth } from '../auth/AuthContext.jsx'
+import BrandLogo from '../components/BrandLogo.jsx'
 import '../styles/auth.css'
 
 const MIN_PASSWORD = 8
@@ -105,11 +106,7 @@ export default function SignupPage() {
 
       <div className="gs-auth-panel">
         <Link to="/" className="gs-auth-brand" aria-label="GitShield home">
-          <span className="gs-brand-mark" aria-hidden="true" />
-          <span className="gs-auth-brand-text">
-            <span className="gs-auth-brand-name">GitShield</span>
-            <span className="gs-auth-brand-sub">Security platform</span>
-          </span>
+          <BrandLogo className="gs-auth-logo" />
         </Link>
 
         <div className="gs-auth-head">

@@ -12,6 +12,7 @@ import {
   LogOut,
 } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext.jsx'
+import BrandLogo from './BrandLogo.jsx'
 
 // Primary navigation. The order follows the product flow: overview, start a
 // scan, triage findings, read reports, then the LogGuard feature and settings.
@@ -43,7 +44,7 @@ export default function Sidebar({ open = false, onNavigate }) {
     <aside className="gs-sidebar" data-open={open ? 'true' : 'false'} aria-label="Main navigation">
       <div className="gs-sidebar-head">
         <Link to="/dashboard" className="gs-brand" onClick={onNavigate}>
-          <span className="gs-brand-mark" aria-hidden="true" />
+          <BrandLogo variant="symbol" decorative className="gs-brand-symbol" />
           <span className="gs-brand-text">
             <span className="gs-brand-name">GitShield</span>
             <span className="gs-brand-sub">Security platform</span>

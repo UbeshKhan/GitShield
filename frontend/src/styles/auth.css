@@ -52,25 +52,9 @@
   text-decoration: none;
 }
 
-.gs-auth-brand-text {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.1;
-}
-
-.gs-auth-brand-name {
-  font-family: var(--gs-font-display);
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.gs-auth-brand-sub {
-  font-family: var(--gs-mono);
-  font-size: 8px;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: var(--gs-dim);
+/* Official full logo at the top of the sign-in and sign-up panels. */
+.brand-logo.gs-auth-logo {
+  height: 50px;
 }
 
 .gs-auth-head {

@@ -4,6 +4,7 @@ import { ChevronRight, Menu, LogOut, LogIn, RefreshCw } from 'lucide-react'
 import { api } from '../services/api.js'
 import { useAuth } from '../auth/AuthContext.jsx'
 import { routeMetaFor } from '../lib/navigation.js'
+import BrandLogo from './BrandLogo.jsx'
 
 /**
  * Compact application header: breadcrumb, page name and the live backend
@@ -70,7 +71,9 @@ export default function Header({ onOpenNav }) {
 
         <div className="gs-header-titles">
           <nav className="gs-crumb" aria-label="Breadcrumb">
-            <Link to="/dashboard">GitShield</Link>
+            <Link to="/dashboard" className="gs-crumb-brand" aria-label="GitShield dashboard">
+              <BrandLogo decorative className="gs-header-logo" />
+            </Link>
             <ChevronRight size={10} aria-hidden="true" />
             <span>{meta.group}</span>
           </nav>

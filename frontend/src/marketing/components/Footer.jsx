@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+import BrandLogo from '../../components/BrandLogo.jsx'
 import { brand, footer } from '../content/site.js'
 
 /**
@@ -10,7 +11,7 @@ export default function Footer() {
       <div className="mkt-footer-grid">
         <div className="mkt-footer-brand">
           <Link to="/" className="mkt-brand" aria-label={`${brand.name} home`}>
-            <span className="mkt-brand-mark" aria-hidden="true" />
+            <BrandLogo variant="symbol" decorative className="mkt-brand-symbol" />
             <span className="mkt-brand-name">{brand.name}</span>
           </Link>
           <p className="mkt-footer-blurb">{footer.blurb}</p>
