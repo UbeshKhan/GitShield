@@ -192,6 +192,21 @@ describe('application routes', () => {
     expect(screen.getByText('app/config.py:12')).toBeInTheDocument()
   })
 
+  it('offers PDF and JSON export for the open report', async () => {
+    const user = userEvent.setup()
+    renderAt('/findings?reportId=r1')
+    await screen.findByText('Hardcoded credential')
+
+    await user.click(screen.getByRole('button', { name: /export report/i }))
+
+    expect(await screen.findByRole('menu', { name: /export report/i })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /pdf/i })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /json/i })).toBeInTheDocument()
+
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
   it('renders the reports page', async () => {
     renderAt('/reports')
     expect(await screen.findByRole('heading', { name: 'Reports' })).toBeInTheDocument()

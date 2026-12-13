@@ -1,14 +1,19 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   Bug,
+  ChevronDown,
+  Download,
   FileSearch,
   Plus,
   Search,
   ShieldAlert,
   SlidersHorizontal,
+  TriangleAlert,
 } from 'lucide-react'
 import { api } from '../services/api.js'
+import { exportReportJson } from '../lib/reportExport.js'
+import { exportReportPdf } from '../lib/reportPdf.js'
 import PageHeader from '../components/PageHeader.jsx'
 import Panel from '../components/Panel.jsx'
 import LoadingState from '../components/LoadingState.jsx'
@@ -45,6 +50,12 @@ export default function Findings() {
   const [category, setCategory] = useState('all')
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState('severity')
+
+  // Export menu: open state, a busy flag and the last export error.
+  const [exportOpen, setExportOpen] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState(null)
+  const exportRef = useRef(null)
 
   const selectedId = searchParams.get('reportId')
 
@@ -83,6 +94,38 @@ export default function Findings() {
     setCategory('all')
     setQuery('')
   }, [selectedId])
+
+  // Close the export menu on an outside click or Escape.
+  useEffect(() => {
+    if (!exportOpen) return undefined
+    const onPointerDown = (event) => {
+      if (exportRef.current && !exportRef.current.contains(event.target)) setExportOpen(false)
+    }
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') setExportOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [exportOpen])
+
+  // Both formats are built in the browser from the report on screen.
+  function runExport(format) {
+    setExportError(null)
+    setExportOpen(false)
+    setExporting(true)
+    try {
+      if (format === 'json') exportReportJson(report)
+      else exportReportPdf(report)
+    } catch (err) {
+      setExportError(`Could not export this report: ${err.message}`)
+    } finally {
+      setExporting(false)
+    }
+  }
 
   const findings = report?.findings || []
 
@@ -190,12 +233,53 @@ export default function Findings() {
                 ))}
               </select>
             </label>
+            <div className="gs-export" ref={exportRef}>
+              <button
+                type="button"
+                className="gs-btn gs-btn--ghost"
+                onClick={() => setExportOpen((open) => !open)}
+                aria-haspopup="menu"
+                aria-expanded={exportOpen}
+                disabled={exporting}
+              >
+                <Download size={14} /> Export Report <ChevronDown size={12} />
+              </button>
+              {exportOpen && (
+                <div className="gs-export-menu" role="menu" aria-label="Export report">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="gs-export-item"
+                    onClick={() => runExport('pdf')}
+                  >
+                    <span className="gs-export-title">PDF</span>
+                    <span className="gs-export-hint">Formatted security report</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="gs-export-item"
+                    onClick={() => runExport('json')}
+                  >
+                    <span className="gs-export-title">JSON</span>
+                    <span className="gs-export-hint">Structured report data</span>
+                  </button>
+                </div>
+              )}
+            </div>
             <Link to="/analysis/new" className="gs-btn gs-btn--ghost">
               <Plus size={14} /> New analysis
             </Link>
           </>
         }
       />
+
+      {exportError && (
+        <div className="gs-alert" data-tone="bad" role="alert">
+          <TriangleAlert size={15} aria-hidden="true" />
+          <p>{exportError}</p>
+        </div>
+      )}
 
       <div className="gs-meta-rail">
         <Kv label="Branch" value={report.branch || 'default'} />
